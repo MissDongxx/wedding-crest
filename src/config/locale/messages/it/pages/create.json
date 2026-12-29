@@ -143,5 +143,6 @@
     "submitting_details": "Invio…",
     "details_saved": "Richiesta ricevuta. Il designer risponderà via email entro 8 ore.",
     "details_error": "Il pagamento è conservato. Riprova a inviare le informazioni."
-  }
+  },
+  "pending_creation_retry": "Le scelte inviate sono salvate. Riprova per continuare questo progetto oppure ricomincia per crearne uno nuovo."
 }

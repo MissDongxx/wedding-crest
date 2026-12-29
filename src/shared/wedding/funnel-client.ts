@@ -1,5 +1,7 @@
 'use client';
 
+import { pvEvent } from '@/shared/wedding/pvuv-client';
+
 let pending: Promise<boolean | undefined> = Promise.resolve(true);
 
 export function trackWeddingFunnel(
@@ -8,6 +10,8 @@ export function trackWeddingFunnel(
   generationId?: string,
   flowId?: string
 ) {
+  if (eventName === 'project_created') pvEvent('project_saved');
+  else if (['result_viewed', 'unlock_viewed', 'unlock_clicked', 'regenerate_clicked', 'download_clicked'].includes(eventName)) pvEvent(eventName);
   // Purchase redirects must not wait behind an unrelated analytics retry.
   if (eventName !== 'create_clicked' && eventName !== 'project_created') {
     return sendWeddingFunnel(eventName, projectId, generationId, flowId);

@@ -46,6 +46,8 @@ import {
 } from '@/shared/wedding/config';
 import { humanDesignCheckoutSchema } from '@/shared/wedding/human-design';
 
+import { attribution } from '@/shared/wedding/pvuv-server';
+
 export async function POST(req: Request) {
   const startedAt = Date.now();
   const requestId = crypto.randomUUID();
@@ -438,6 +440,9 @@ export async function POST(req: Request) {
 
     const currentTime = new Date();
 
+    const tracking = isWeddingPack ? attribution(req) : undefined;
+    const serialize = (params: unknown) => JSON.stringify(tracking
+      ? { ...(params as object), _pvuv: tracking } : params);
     // build order info
     const order: NewOrder = {
       id: checkoutId || getUuid(),
@@ -452,7 +457,7 @@ export async function POST(req: Request) {
       paymentType: paymentType,
       paymentInterval: paymentInterval,
       paymentProvider: paymentProvider.name,
-      checkoutInfo: JSON.stringify(checkoutOrder),
+      checkoutInfo: serialize(checkoutOrder),
       createdAt: currentTime,
       productName: pricingItem.product_name,
       description: pricingItem.description,
@@ -521,7 +526,7 @@ export async function POST(req: Request) {
         orderNo,
         {
           status: OrderStatus.CREATED, // means checkout created, waiting for payment
-          checkoutInfo: JSON.stringify(
+          checkoutInfo: serialize(
             isHumanDesign ? checkoutOrder : result.checkoutParams
           ),
           checkoutResult: JSON.stringify(result.checkoutResult),

@@ -151,6 +151,11 @@ export default async function RootLayout({
         {customerServiceMetaTags}
         {/* inject customer service head scripts */}
         {customerServiceHeadScripts}
+        {isProduction && (
+          <script defer src="https://www.pvuv.ai/f.js" data-site="XEewMAwP"
+            data-api="/api/pvuv" referrerPolicy="no-referrer"
+            data-exclude="*/verify-email,*/sign-in,*/sign-up,*/auth-*,*/admin,*/admin/*,*/settings,*/settings/*" />
+        )}
       </head>
       <body suppressHydrationWarning className="overflow-x-hidden">
         <NextTopLoader

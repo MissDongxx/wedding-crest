@@ -1,5 +1,7 @@
 'use client';
 
+import { pvEvent } from '@/shared/wedding/pvuv-client';
+
 import {
   useCallback,
   useEffect,
@@ -506,6 +508,7 @@ export function WeddingResult({ projectId }: { projectId: string }) {
       link.download = fileNameMatch?.[1] || 'wedding-image-pack.zip';
       document.body.appendChild(link);
       link.click();
+      pvEvent('pack_download_started');
       link.remove();
       URL.revokeObjectURL(objectUrl);
     } catch (error) {
@@ -1418,7 +1421,6 @@ export function WeddingResult({ projectId }: { projectId: string }) {
                       edit_category_colors: t('edit_category_colors'),
                       edit_category_flowers: t('edit_category_flowers'),
                       edit_category_elements: t('edit_category_elements'),
-                      edit_category_frame: t('edit_category_frame'),
                       edit_partner1: t('edit_partner1'),
                       edit_partner2: t('edit_partner2'),
                       edit_date: t('edit_date'),
@@ -1428,9 +1430,6 @@ export function WeddingResult({ projectId }: { projectId: string }) {
                       edit_add: t('edit_add'),
                       edit_flowers_label: t('edit_flowers_label'),
                       edit_elements_label: t('edit_elements_label'),
-                      edit_frame_none: t('edit_frame_none'),
-                      edit_frame_loading: t('edit_frame_loading'),
-                      edit_frame_empty: t('edit_frame_empty'),
                       edit_pending: (count) => t('edit_pending', { count }),
                       edit_apply: t('edit_apply'),
                       edit_apply_lettering_hint: t('edit_apply_lettering_hint'),
@@ -1572,21 +1571,12 @@ function AiCrestImage({
 /* EditPanel: Quick edits + Edit your design (left/right tabs)                 */
 /* -------------------------------------------------------------------------- */
 
-type EditCategory = 'lettering' | 'colors' | 'flowers' | 'elements' | 'frame';
+type EditCategory = 'lettering' | 'colors' | 'flowers' | 'elements';
 
 type QuickEditKind =
   | 'reduce_colors'
   | 'make_simpler'
   | 'remove_personal_element';
-
-interface FrameItem {
-  id: string;
-  name: string;
-  style: string;
-  url: string;
-  thumbnailUrl: string;
-  altText?: string;
-}
 
 interface EditDraft {
   // Lettering
@@ -1605,8 +1595,6 @@ interface EditDraft {
   // Flowers & personal elements
   flowers: string[];
   personalElements: string[];
-  // Frame
-  frameId: string | null;
   // Quick edit (queued, applied with the next Apply)
   quickEdit: QuickEditKind | null;
 }
@@ -1624,7 +1612,6 @@ interface EditPanelTexts {
   edit_category_colors: string;
   edit_category_flowers: string;
   edit_category_elements: string;
-  edit_category_frame: string;
   edit_partner1: string;
   edit_partner2: string;
   edit_date: string;
@@ -1634,9 +1621,6 @@ interface EditPanelTexts {
   edit_add: string;
   edit_flowers_label: string;
   edit_elements_label: string;
-  edit_frame_none: string;
-  edit_frame_loading: string;
-  edit_frame_empty: string;
   edit_pending: (count: number) => string;
   edit_apply: string;
   edit_apply_lettering_hint: string;
@@ -1687,8 +1671,6 @@ function EditPanel({
   const [category, setCategory] = useState<EditCategory | null>(null);
   const [customColor, setCustomColor] = useState('');
   const [colorError, setColorError] = useState<string | null>(null);
-  const [frames, setFrames] = useState<FrameItem[] | null>(null);
-  const [framesLoading, setFramesLoading] = useState(false);
 
   // Initialise the draft from the current project on first mount.
   const initialDraft: EditDraft = {
@@ -1705,7 +1687,6 @@ function EditPanel({
     palette: project.palette,
     flowers: project.flowers,
     personalElements: project.personalElements,
-    frameId: project.frameId ?? null,
     quickEdit: null,
   };
   const [draft, setDraft] = useState<EditDraft>(initialDraft);
@@ -1719,32 +1700,6 @@ function EditPanel({
     setColorError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftResetKey, project.id]);
-
-  // Lazy-load the frame library for the project's current style.
-  useEffect(() => {
-    let cancelled = false;
-    async function loadFrames() {
-      setFramesLoading(true);
-      try {
-        const response = await fetch(
-          `/api/wedding/frames?style=${encodeURIComponent(project.style)}`
-        );
-        const body = (await response.json().catch(() => ({}))) as {
-          items?: FrameItem[];
-        };
-        if (cancelled) return;
-        setFrames(body.items ?? []);
-      } catch {
-        if (!cancelled) setFrames([]);
-      } finally {
-        if (!cancelled) setFramesLoading(false);
-      }
-    }
-    if (project.style) loadFrames();
-    return () => {
-      cancelled = true;
-    };
-  }, [project.style]);
 
   // Compute the diff between the current draft and the persisted project.
   const changes = useMemo(() => {
@@ -1792,9 +1747,6 @@ function EditPanel({
       draft.personalElements.some((e, i) => e !== project.personalElements[i])
     ) {
       fieldPatch.personalElements = draft.personalElements;
-    }
-    if ((draft.frameId ?? null) !== (project.frameId ?? null)) {
-      fieldPatch.frameId = draft.frameId ?? null;
     }
     return fieldPatch;
   }, [draft, project]);
@@ -1893,8 +1845,6 @@ function EditPanel({
         return t.edit_category_flowers;
       case 'elements':
         return t.edit_category_elements;
-      case 'frame':
-        return t.edit_category_frame;
     }
   };
 
@@ -2020,7 +1970,6 @@ function EditPanel({
                   <option value="colors">{t.edit_category_colors}</option>
                   <option value="flowers">{t.edit_category_flowers}</option>
                   <option value="elements">{t.edit_category_elements}</option>
-                  <option value="frame">{t.edit_category_frame}</option>
                 </select>
               </div>
 
@@ -2391,73 +2340,6 @@ function EditPanel({
                           )}
                         >
                           {element}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {category === 'frame' && (
-                <div className="space-y-3">
-                  <p className="text-muted-foreground text-xs">
-                    {t.edit_category_frame}
-                  </p>
-                  {framesLoading && (
-                    <p className="text-muted-foreground text-xs">
-                      {t.edit_frame_loading}
-                    </p>
-                  )}
-                  {!framesLoading && frames && frames.length === 0 && (
-                    <p className="text-muted-foreground text-xs">
-                      {t.edit_frame_empty}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                    <button
-                      type="button"
-                      onClick={() => setDraft((d) => ({ ...d, frameId: null }))}
-                      className={cn(
-                        'rounded-lg border p-2 text-xs',
-                        draft.frameId === null
-                          ? 'border-primary bg-accent'
-                          : 'border-input hover:border-primary/40'
-                      )}
-                    >
-                      {t.edit_frame_none}
-                    </button>
-                    {(frames ?? []).map((frame) => {
-                      const previewSrc = frame.thumbnailUrl ?? frame.url;
-                      return (
-                        <button
-                          key={frame.id}
-                          type="button"
-                          onClick={() =>
-                            setDraft((d) => ({ ...d, frameId: frame.id }))
-                          }
-                          className={cn(
-                            'rounded-lg border p-2 text-xs',
-                            draft.frameId === frame.id
-                              ? 'border-primary bg-accent'
-                              : 'border-input hover:border-primary/40'
-                          )}
-                          title={frame.altText ?? frame.name}
-                        >
-                          {previewSrc ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={previewSrc}
-                              alt={frame.altText ?? frame.name}
-                              className="aspect-square w-full rounded object-cover"
-                            />
-                          ) : (
-                            <div className="bg-muted flex aspect-square w-full items-center justify-center rounded text-[10px]">
-                              {frame.name}
-                            </div>
-                          )}
-                          <span className="mt-1 block truncate">
-                            {frame.name}
-                          </span>
                         </button>
                       );
                     })}

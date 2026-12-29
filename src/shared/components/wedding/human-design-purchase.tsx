@@ -39,10 +39,10 @@ export function HumanDesignPurchase({
       <h3 id={`${id}-title`} className="font-serif text-xl">
         {t('compare_title')}
       </h3>
-      <div className="grid items-stretch gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-2 items-stretch gap-4 max-sm:gap-2 max-sm:[&_button]:h-auto max-sm:[&_button]:px-2 max-sm:[&_button]:py-1">
         <article
           data-design-option="ai"
-          className="bg-background flex h-full flex-col rounded-2xl border p-5"
+          className="bg-background flex h-full min-w-0 flex-col rounded-2xl border p-5 max-sm:px-2.5"
         >
           <h4 className="min-h-14 font-serif text-xl">{t('ai_title')}</h4>
           <p className="mt-3 text-3xl font-semibold">
@@ -70,7 +70,7 @@ export function HumanDesignPurchase({
         <article
           id="human-design"
           data-design-option="human"
-          className="bg-background flex h-full flex-col rounded-2xl border p-5"
+          className="bg-background flex h-full min-w-0 flex-col rounded-2xl border p-5 max-sm:px-2.5"
         >
           <h4 className="min-h-14 font-serif text-xl">{t('title')}</h4>
           <p className="mt-3 text-3xl font-semibold">

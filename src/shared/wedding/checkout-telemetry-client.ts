@@ -1,5 +1,7 @@
 'use client';
 
+import { pvEvent, verifyPurchase } from '@/shared/wedding/pvuv-client';
+
 export type CheckoutEntry = 'wizard' | 'result' | 'pricing' | 'human_design';
 type Provider = 'waffo' | 'stripe' | 'paypal' | 'creem';
 type Stage =
@@ -43,6 +45,7 @@ interface PendingCheckout extends Context {
   redirectedAt?: number;
   left?: boolean;
   returned?: boolean;
+  verifyPurchase?: boolean;
   unconfirmed?: boolean;
 }
 type Envelope = {
@@ -176,6 +179,7 @@ export function beginCheckoutAttempt(input: {
   provider?: string;
   projectId?: string;
 }) {
+  pvEvent('checkout_started');
   let context: Context = {
     attemptId: uuid(),
     entry: input.entry,
@@ -263,6 +267,7 @@ export function beginCheckoutAttempt(input: {
         this.failure('invalid_checkout_url', response.status);
       } else {
         persist();
+        pvEvent('checkout_ready');
         send(context, 'session_created', {
           httpStatus: response.status,
           latencyMs: Math.min(120000, Math.max(0, Date.now() - startedAt)),
@@ -273,6 +278,7 @@ export function beginCheckoutAttempt(input: {
       flushClicked();
       if (failed) return;
       failed = true;
+      pvEvent('checkout_failed');
       persist();
       send(context, 'request_failed', {
         reason,
@@ -331,7 +337,11 @@ export type CheckoutAttempt = ReturnType<typeof beginCheckoutAttempt>;
 
 export function recordCheckoutReturned(params: Pick<URLSearchParams, 'get'>) {
   const pending = load();
-  if (!pending || pending.returned) return;
+  if (!pending) return;
+  if (pending.returned) {
+    if (pending.verifyPurchase && pending.orderNo) verifyPurchase(pending.orderNo);
+    return;
+  }
   const state = params.get('payment') || params.get('checkout');
   const reason: Reason | undefined =
     state === 'canceled'
@@ -350,8 +360,12 @@ export function recordCheckoutReturned(params: Pick<URLSearchParams, 'get'>) {
                   ? 'returned_unknown'
                   : undefined;
   if (!reason) return;
-  save({ ...pending, returned: true });
+  const verify = reason !== 'returned_canceled' && reason !== 'returned_failed';
+  save({ ...pending, returned: true, verifyPurchase: verify });
+  if (reason === 'returned_canceled') pvEvent('checkout_canceled');
+  if (reason === 'returned_failed') pvEvent('payment_failed');
   send(pending, 'returned', { reason });
+  if (verify && pending.orderNo) verifyPurchase(pending.orderNo);
 }
 
 export function recordCheckoutAccessUnconfirmed(entry: CheckoutEntry) {

@@ -1,13 +1,14 @@
 'use client';
 
 import { useMemo } from 'react';
-import Image from 'next/image';
 
 import { Link } from '@/core/i18n/navigation';
 import { ScrollAnimation } from '@/shared/components/ui/scroll-animation';
 import { useWeddingExamples } from '@/shared/components/wedding/wedding-examples-provider';
 import { Section } from '@/shared/types/blocks/landing';
 import { weddingExampleStyles, weddingStyles } from '@/shared/wedding/types';
+
+import { HomeGalleryImage } from './home-gallery-image';
 
 const EXAMPLES_PER_STYLE = 3;
 
@@ -62,10 +63,13 @@ export function WeddingStyles({
   const styles = isLoading ? weddingExampleStyles : stylesWithExamples;
 
   return (
-    <section id={section.id} className={`py-16 md:py-24 ${className ?? ''}`}>
+    <section
+      id={section.id}
+      className={`scroll-mt-14 py-10 md:py-16 ${className ?? ''}`}
+    >
       <div className="mx-auto max-w-full px-4 md:max-w-6xl">
         <ScrollAnimation>
-          <div className="mx-auto mb-12 max-w-2xl text-center text-balance">
+          <div className="mx-auto mb-7 max-w-2xl text-center text-balance">
             <h2 className="mb-4 font-serif text-3xl font-medium tracking-tight md:text-4xl">
               {section.title}
             </h2>
@@ -88,7 +92,8 @@ export function WeddingStyles({
                 <article className="group border-border/60 bg-card hover:border-primary/40 flex h-full flex-col rounded-2xl border shadow-sm transition-colors">
                   <Link
                     href={`/create?style=${style.id}`}
-                    className="flex flex-1 flex-col items-center p-6 text-center"
+                    prefetch={false}
+                    className="flex flex-1 flex-col items-center p-4 text-center sm:p-6"
                   >
                     <h3 className="font-serif text-xl font-medium">
                       {meta?.name ?? style.name}
@@ -105,27 +110,20 @@ export function WeddingStyles({
                     ) : null}
                   </Link>
 
-                  <div className="border-border/60 space-y-2 border-t p-4">
+                  <div className="border-border/60 grid grid-cols-3 gap-2 border-t p-3 sm:grid-cols-1">
                     {styleExamples.map((example) => (
                       <Link
                         key={example.id}
                         href={`/create?style=${encodeURIComponent(style.id)}&exampleId=${encodeURIComponent(example.id)}`}
+                        prefetch={false}
                         className="border-border/40 hover:border-primary/40 block overflow-hidden rounded-lg border transition-colors"
                         title={example.altText ?? example.name}
                         aria-label={example.altText ?? example.name}
                       >
-                        <Image
+                        <HomeGalleryImage
                           src={example.imageUrl}
-                          unoptimized={example.imageUrl.startsWith(
-                            'https://images.weddingcrestdesign.com/'
-                          )}
                           alt={example.altText ?? example.name}
-                          width={512}
-                          height={512}
-                          sizes="(min-width: 768px) 25vw, 50vw"
-                          quality={60}
-                          className="aspect-square h-auto w-full object-cover"
-                          loading="lazy"
+                          sizes="(min-width: 1152px) 330px, (min-width: 1024px) 29vw, (min-width: 640px) 45vw, 29vw"
                         />
                       </Link>
                     ))}
@@ -136,6 +134,21 @@ export function WeddingStyles({
           })}
         </div>
 
+        {!isLoading && (
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {weddingExampleStyles
+              .filter((item) => !examplesByStyle.has(item.id))
+              .map((item) => (
+                <Link
+                  key={item.id}
+                  href={'/create?style=' + item.id}
+                  className="hover:bg-accent inline-flex min-h-11 items-center rounded-full border px-4 text-sm"
+                >
+                  {item.name}
+                </Link>
+              ))}
+          </div>
+        )}
         {section.buttons?.[0] && (
           <div className="mt-10 flex justify-center">
             <Link

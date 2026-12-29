@@ -124,11 +124,18 @@ async function runWizard({
   search = '?style=coastal&exampleId=example',
   paid = false,
   storage = new MemoryStorage(),
+  attempts = 1,
+  loseFirstGenerationResponse = false,
+  dailyLimit = false,
+  editId = null as string | null,
 } = {}) {
   const requests: { url: string; init: RequestInit }[] = [];
   const states: string[] = [];
   const navigations: string[] = [];
   let accessReads = 0;
+  let generationCalls = 0;
+  const errors: string[] = [];
+  const submitting: boolean[] = [];
   const location = {
     pathname: '/zh/create',
     search,
@@ -156,8 +163,8 @@ async function runWizard({
       isHydrated: true,
       isEditPrefilled: true,
       examplePending: false,
-      isEditMode: false,
-      editId: null,
+      isEditMode: editId !== null,
+      editId,
       savedProjectId: { current: null },
       submitInFlight: { current: false },
       user: null,
@@ -184,10 +191,18 @@ async function runWizard({
       requestWeddingCheckout,
       fetchWeddingAccess: async () => {
         accessReads++;
-        return paid ? active : inactive;
+        return paid
+          ? {
+              ...active,
+              ...(dailyLimit
+                ? { allowance: { reasonCode: 'daily_limit' } }
+                : {}),
+            }
+          : inactive;
       },
+      setPendingCreation: () => {},
       setAccess: () => {},
-      setSubmitting: () => {},
+      setSubmitting: (value: boolean) => submitting.push(value),
       setPaymentState: (value: string) => states.push(value),
       showAccessRecovery: () => {
         throw new Error('unexpected recovery');
@@ -197,7 +212,7 @@ async function runWizard({
       t: (key: string) => key,
       toast: {
         error: (message: string) => {
-          throw new Error(message);
+          errors.push(message);
         },
       },
       fetch: async (url: string, init: RequestInit) => {
@@ -206,20 +221,35 @@ async function runWizard({
           storage.getItem(draftKey),
           'latest draft saved before any network POST'
         );
+        if (url.endsWith('/generate')) {
+          generationCalls++;
+          if (loseFirstGenerationResponse && generationCalls === 1)
+            throw new Error('fixture: generation response lost');
+        }
         return Response.json({
           code: 0,
           data:
             url === '/api/payment/checkout'
               ? { checkoutUrl: '/fixture-checkout' }
-              : url === '/api/projects'
+              : !url.endsWith('/generate')
                 ? { project: { id: 'project-1' } }
                 : { candidates: ['candidate'] },
         });
       },
     }
   );
-  await (context.run as () => Promise<void>)();
-  return { requests, states, navigations, accessReads, storage, location };
+  for (let i = 0; i < attempts; i++)
+    await (context.run as () => Promise<void>)();
+  return {
+    requests,
+    states,
+    navigations,
+    accessReads,
+    storage,
+    location,
+    errors,
+    submitting,
+  };
 }
 async function main() {
   assert.equal(
@@ -376,6 +406,96 @@ async function main() {
     'PASS actual paid guest resume: server rights required, same example/showLocation, owner-stable project/generation id, locale retained'
   );
 
+  const lost = await runWizard({
+    paid: true,
+    attempts: 2,
+    loseFirstGenerationResponse: true,
+  });
+  assert.deepEqual(
+    lost.requests.map((r) => [r.url, r.init.method]),
+    [
+      ['/api/projects', 'POST'],
+      ['/api/projects/project-1/generate', 'POST'],
+      ['/api/projects', 'POST'],
+      ['/api/projects/project-1/generate', 'POST'],
+    ],
+    'create retry replays POST, never PATCHes a project after generation may have started'
+  );
+  const keys = lost.requests.map((r) => {
+    const headers = r.init.headers as Record<string, string>;
+    return (
+      headers['x-wedding-request-id'] || headers['x-wedding-generation-id']
+    );
+  });
+  assert.ok(keys.every((key) => key === keys[0]));
+  assert.equal(lost.location.href, '/zh/design/project-1');
+  assert.deepEqual(lost.submitting, [true, false, true]);
+  console.log(
+    'PASS lost generation response: unchanged POST replay, identical project/generation IDs, retry unlocked only on failure'
+  );
+
+  const duplicate = await runWizard({ paid: true, attempts: 2 });
+  assert.equal(
+    duplicate.requests.length,
+    2,
+    'successful navigation keeps the submit lock until unload'
+  );
+  assert.deepEqual(duplicate.submitting, [true]);
+  console.log(
+    'PASS successful handoff: repeated click before navigation submits no second project or generation'
+  );
+
+  const limitStorage = new MemoryStorage();
+  limitStorage.setItem(`${draftKey}:request:guest`, first);
+  const atLimit = await runWizard({
+    paid: true,
+    dailyLimit: true,
+    storage: limitStorage,
+  });
+  assert.equal(
+    atLimit.requests.length,
+    2,
+    'existing request can reach server idempotent replay at daily limit'
+  );
+  assert.equal(atLimit.location.href, '/zh/design/project-1');
+  const newAtLimit = await runWizard({ paid: true, dailyLimit: true });
+  assert.equal(
+    newAtLimit.requests.length,
+    0,
+    'new requests still stop at daily limit'
+  );
+  assert.deepEqual(newAtLimit.errors, ['daily_limit']);
+  console.log(
+    'PASS daily limit: pending request reaches server replay; fresh request remains blocked'
+  );
+
+  const edited = await runWizard({ paid: true, editId: 'project-1' });
+  assert.deepEqual(
+    edited.requests.map((r) => [r.url, r.init.method]),
+    [
+      ['/api/projects/project-1', 'PATCH'],
+      ['/api/projects/project-1/generate', 'POST'],
+    ]
+  );
+  assert.equal(edited.location.href, '/zh/design/project-1');
+  console.log(
+    'PASS explicit edit mode retains PATCH → generate → localized design handoff'
+  );
+
+  const resetContext = evaluate(
+    `${declaration(wizardPath, 'resetWizard')}\nglobalThis.run = resetWizard;`,
+    {
+      submitInFlight: { current: true },
+      setStep: () => {
+        throw new Error('in-flight reset mutated draft');
+      },
+    }
+  );
+  (resetContext.run as () => void)();
+  console.log(
+    'PASS same-frame Start over guard preserves in-flight draft and request key'
+  );
+
   const resultRequests: { url: string; init: RequestInit }[] = [];
   const resultContext = evaluate(
     `${declaration(resultPath, 'checkout')}\nglobalThis.run = checkout;`,
@@ -450,6 +570,7 @@ async function main() {
       for (const key of [
         'purchase_access_lost',
         'draft_storage_error',
+        ...(page === 'create' ? ['pending_creation_retry'] : []),
         'payment_confirming',
         'payment_retry_confirmation',
         'payment_unconfirmed',

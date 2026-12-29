@@ -143,5 +143,6 @@
     "submitting_details": "Envoi…",
     "details_saved": "Demande reçue. Votre designer répondra par e-mail sous 8 heures.",
     "details_error": "Votre paiement est conservé. Réessayez d’envoyer vos informations."
-  }
+  },
+  "pending_creation_retry": "Vos choix sont enregistrés. Réessayez pour poursuivre ce modèle, ou recommencez pour en créer un nouveau."
 }

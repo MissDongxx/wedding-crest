@@ -1,6 +1,5 @@
 import { Link } from '@/core/i18n/navigation';
 import { Button } from '@/shared/components/ui/button';
-import { ScrollAnimation } from '@/shared/components/ui/scroll-animation';
 import { Section } from '@/shared/types/blocks/landing';
 
 import { WeddingHeroGallery } from './wedding-hero-gallery';
@@ -21,11 +20,11 @@ export function WeddingHero({
   return (
     <section
       id={section.id}
-      className={`pt-24 pb-4 md:pt-48 lg:pt-56 ${className ?? ''}`}
+      className={`mx-auto grid max-w-6xl items-center gap-5 px-4 pt-20 pb-6 text-center sm:gap-7 md:pt-28 lg:grid-cols-2 lg:gap-x-14 lg:pt-36 lg:pb-16 lg:text-left lg:not-has-[aside]:grid-cols-1 lg:not-has-[aside]:text-center ${className ?? ''}`}
     >
       <link rel="preconnect" href="https://images.weddingcrestdesign.com" />
-      <div className="mx-auto max-w-full px-4 text-center md:max-w-5xl">
-        <div>
+      <div className="contents lg:flex lg:flex-col lg:gap-5">
+        <div className="order-1">
           {section.announcement?.title && (
             <Link
               href={section.announcement.url || '/create'}
@@ -41,14 +40,13 @@ export function WeddingHero({
           <h1 className="font-serif text-4xl leading-tight font-medium text-balance sm:text-5xl md:text-6xl">
             {section.title}
           </h1>
-          <p
-            className="text-muted-foreground mx-auto mt-6 mb-10 max-w-2xl text-lg text-balance"
-            dangerouslySetInnerHTML={{ __html: section.description ?? '' }}
-          />
         </div>
-
-        <div>
-          <div className="flex flex-wrap items-center justify-center gap-3">
+        <p
+          className="text-muted-foreground order-4 mx-auto max-w-2xl text-lg text-balance lg:order-2"
+          dangerouslySetInnerHTML={{ __html: section.description ?? '' }}
+        />
+        <div className="order-3">
+          <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
             {section.buttons?.map((button, idx) => (
               <Button
                 asChild
@@ -75,9 +73,7 @@ export function WeddingHero({
         </div>
       </div>
 
-      <ScrollAnimation delay={0.2}>
-        <WeddingHeroGallery />
-      </ScrollAnimation>
+      <WeddingHeroGallery />
     </section>
   );
 }

@@ -25,7 +25,17 @@ export function formatWeddingDate(value?: string | null): string {
   return `${monthName} ${parseInt(day, 10)}, ${year}`;
 }
 
-function initialsOf(input: WeddingProjectInput): string[] {
+type LetteringInput = Pick<
+  WeddingProjectInput,
+  | 'partner1'
+  | 'partner2'
+  | 'initials'
+  | 'nameDisplay'
+  | 'showDate'
+  | 'weddingDate'
+>;
+
+function initialsOf(input: LetteringInput): string[] {
   const letters = (input.initials ?? [])
     .map((letter) => letter.trim().charAt(0).toUpperCase())
     .filter(Boolean);
@@ -36,7 +46,7 @@ function initialsOf(input: WeddingProjectInput): string[] {
   ];
 }
 
-function surnameOf(input: WeddingProjectInput): string {
+function surnameOf(input: LetteringInput): string {
   const parts = (partner: string) =>
     partner.trim().split(/\s+/).filter(Boolean);
   const partner2 = parts(input.partner2 ?? '');
@@ -55,7 +65,7 @@ export interface WeddingDisplayTexts {
 }
 
 export function resolveWeddingDisplayTexts(
-  input: WeddingProjectInput
+  input: LetteringInput
 ): WeddingDisplayTexts {
   const [firstInitial, secondInitial] = initialsOf(input);
   const partner1 = (input.partner1 ?? '').trim();

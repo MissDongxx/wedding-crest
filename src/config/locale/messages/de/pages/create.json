@@ -143,5 +143,6 @@
     "submitting_details": "Wird gesendet…",
     "details_saved": "Anfrage erhalten. Dein Designer antwortet innerhalb von 8 Stunden per E-Mail.",
     "details_error": "Deine Zahlung bleibt erhalten. Bitte sende deine Angaben erneut."
-  }
+  },
+  "pending_creation_retry": "Deine eingereichten Angaben sind gespeichert. Versuche es erneut, um diesen Entwurf fortzusetzen, oder beginne einen neuen."
 }

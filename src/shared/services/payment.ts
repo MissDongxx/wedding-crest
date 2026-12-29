@@ -1,3 +1,4 @@
+import { schedulePurchase } from '@/shared/wedding/pvuv-server';
 import {
   CreemProvider,
   PaymentManager,
@@ -639,6 +640,7 @@ export async function handleWeddingCheckoutResult(
   assertWeddingPaymentMatches(order, session);
   const email = receiptEmail(session.paymentInfo?.paymentEmail);
   if (order.status === OrderStatus.PAID) {
+    if (session.paymentStatus === PaymentStatus.SUCCESS) schedulePurchase(order);
     if (
       order.productId === HUMAN_DESIGN_PRODUCT_ID &&
       session.paymentStatus === PaymentStatus.SUCCESS
@@ -702,6 +704,7 @@ export async function handleWeddingCheckoutResult(
   const saved = await updateOrderByOrderNo(order.orderNo, update, {
     expectedStatus: order.status as OrderStatus,
   });
+  if (saved && session.paymentStatus === PaymentStatus.SUCCESS) schedulePurchase(saved);
   if (
     saved &&
     order.productId === HUMAN_DESIGN_PRODUCT_ID &&

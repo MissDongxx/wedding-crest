@@ -31,7 +31,7 @@ export default async function LandingLayout({
   // the block itself was removed along with the rest of the legacy product
   // (see the cleanup of the watermark-remover line).
   return (
-    <div className="h-screen w-screen">
+    <div className="min-h-screen w-full has-[data-wedding-wizard]:[overflow-anchor:none]">
       <Header header={header} appLogo={appLogo} />
       {children}
       <Footer footer={footer} appLogo={appLogo} />

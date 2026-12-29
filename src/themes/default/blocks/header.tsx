@@ -8,6 +8,7 @@ import { BrandLogo } from '@/shared/blocks/common/brand-logo';
 import { LocaleSelector } from '@/shared/blocks/common/locale-selector';
 import { SmartIcon } from '@/shared/blocks/common/smart-icon';
 import { ThemeToggler } from '@/shared/blocks/common/theme-toggler';
+import { SignUser } from '@/shared/blocks/sign/sign-user';
 import {
   Accordion,
   AccordionContent,
@@ -26,7 +27,6 @@ import { useMedia } from '@/shared/hooks/use-media';
 import { cn } from '@/shared/lib/utils';
 import { NavItem } from '@/shared/types/blocks/common';
 import { Header as HeaderType } from '@/shared/types/blocks/landing';
-import { SignUser } from '@/shared/blocks/sign/sign-user';
 
 // For Next.js hydration mismatch warning, conditionally render NavigationMenuTrigger only after mount to avoid inconsistency between server/client render
 function NavigationMenuTrigger(
@@ -52,7 +52,7 @@ export function Header({
   const [isScrolled, setIsScrolled] = useState(false);
   const isScrolledRef = useRef(false);
   const scrollRafRef = useRef<number | null>(null);
-  const isLarge = useMedia('(min-width: 64rem)');
+  const isLarge = useMedia('(min-width: 80rem)');
   const pathname = usePathname();
 
   // Close the mobile panel after any successful client-side navigation.
@@ -60,7 +60,7 @@ export function Header({
   // where pathname does not change (for example My Designs on /my-designs).
   useEffect(() => {
     setIsMobileMenuOpen(false);
-  }, [pathname]);
+  }, [pathname, isLarge]);
 
   useEffect(() => {
     // Listen to scroll event to enable header styles on scroll
@@ -69,7 +69,7 @@ export function Header({
       if (scrollRafRef.current != null) return;
       scrollRafRef.current = window.requestAnimationFrame(() => {
         scrollRafRef.current = null;
-        const next = window.scrollY > 50;
+        const next = window.scrollY > 0;
         if (next === isScrolledRef.current) return;
         isScrolledRef.current = next;
         setIsScrolled(next);
@@ -95,7 +95,7 @@ export function Header({
     return (
       <NavigationMenu
         viewport={false}
-        className="**:data-[slot=navigation-menu-content]:top-10 max-lg:hidden"
+        className="**:data-[slot=navigation-menu-content]:top-10 max-xl:hidden"
       >
         <NavigationMenuList className="gap-2">
           {header.nav?.items?.map((item, idx) => {
@@ -267,24 +267,27 @@ export function Header({
             'absolute inset-x-0 top-0 z-50 h-18 border-transparent ring-1 ring-transparent transition-all duration-300',
             'in-data-scrolled:border-foreground/5 in-data-scrolled:bg-background/75 in-data-scrolled:border-b in-data-scrolled:backdrop-blur',
             'has-data-[state=open]:ring-foreground/5 has-data-[state=open]:bg-card/75 has-data-[state=open]:h-[calc(var(--navigation-menu-viewport-height)+3.4rem)] has-data-[state=open]:border-b has-data-[state=open]:shadow-lg has-data-[state=open]:shadow-black/10 has-data-[state=open]:backdrop-blur',
-            'max-lg:in-data-[state=active]:bg-background/75 max-lg:h-14 max-lg:overflow-hidden max-lg:border-b max-lg:in-data-[state=active]:h-screen max-lg:in-data-[state=active]:backdrop-blur'
+            'max-xl:in-data-[state=active]:bg-background/75 max-xl:h-14 max-xl:overflow-hidden max-xl:border-b max-xl:in-data-[state=active]:h-dvh max-xl:in-data-[state=active]:overflow-y-auto max-xl:in-data-[state=active]:backdrop-blur'
           )}
         >
           <div className="container">
-            <div className="relative flex flex-wrap items-center justify-between lg:py-5">
-              <div className="flex justify-between gap-8 max-lg:h-14 max-lg:w-full max-lg:border-b">
+            <div className="relative flex flex-wrap items-center justify-between xl:py-5">
+              <div className="flex justify-between gap-3 max-xl:h-14 max-xl:w-full max-xl:border-b xl:gap-8 max-xl:[&_a_span]:text-base sm:max-xl:[&_a_span]:text-xl">
                 {/* Brand Logo */}
-                {header.brand && <BrandLogo brand={header.brand} appLogo={appLogo} />}
+                {header.brand && (
+                  <BrandLogo brand={header.brand} appLogo={appLogo} />
+                )}
 
                 {/* Desktop Navigation Menu */}
                 {isLarge && <NavMenu />}
                 {/* Hamburger menu button for mobile navigation */}
                 <button
+                  aria-expanded={isMobileMenuOpen}
                   onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
                   aria-label={
                     isMobileMenuOpen == true ? 'Close Menu' : 'Open Menu'
                   }
-                  className="relative z-20 -m-2.5 -mr-3 block cursor-pointer p-2.5 lg:hidden"
+                  className="relative z-20 -m-2.5 -mr-3 block cursor-pointer p-2.5 xl:hidden"
                 >
                   <Menu className="m-auto size-5 duration-200 in-data-[state=active]:scale-0 in-data-[state=active]:rotate-180 in-data-[state=active]:opacity-0" />
                   <X className="absolute inset-0 m-auto size-5 scale-0 -rotate-180 opacity-0 duration-200 in-data-[state=active]:scale-100 in-data-[state=active]:rotate-0 in-data-[state=active]:opacity-100" />
@@ -297,8 +300,8 @@ export function Header({
               )}
 
               {/* Header right section: theme toggler, locale selector, sign, buttons */}
-              <div className="mb-6 hidden w-full flex-wrap items-center justify-end space-y-8 in-data-[state=active]:flex max-lg:in-data-[state=active]:mt-6 md:flex-nowrap lg:m-0 lg:flex lg:w-fit lg:gap-6 lg:space-y-0 lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none dark:shadow-none dark:lg:bg-transparent">
-                <div className="flex w-full flex-row items-center gap-4 sm:flex-row sm:gap-6 sm:space-y-0 md:w-fit">
+              <div className="mb-6 hidden w-full flex-wrap items-center justify-end space-y-8 in-data-[state=active]:flex max-xl:in-data-[state=active]:mt-6 md:flex-nowrap xl:m-0 xl:flex xl:w-fit xl:gap-6 xl:space-y-0 xl:border-transparent xl:bg-transparent xl:p-0 xl:shadow-none dark:shadow-none dark:xl:bg-transparent">
+                <div className="flex w-full flex-row flex-wrap items-center gap-2 sm:flex-row sm:gap-6 sm:space-y-0 md:w-fit">
                   {header.buttons &&
                     header.buttons.map((button, idx) => (
                       <Link

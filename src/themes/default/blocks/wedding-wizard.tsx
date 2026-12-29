@@ -1,5 +1,7 @@
 'use client';
 
+import { pvEvent } from '@/shared/wedding/pvuv-client';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -10,7 +12,6 @@ import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Label } from '@/shared/components/ui/label';
 import { Progress } from '@/shared/components/ui/progress';
-import { ScrollAnimation } from '@/shared/components/ui/scroll-animation';
 import { HumanDesignPurchase } from '@/shared/components/wedding/human-design-purchase';
 import { PurchaseReceiptContact } from '@/shared/components/wedding/purchase-receipt-contact';
 import { cn } from '@/shared/lib/utils';
@@ -18,6 +19,7 @@ import {
   beginCheckoutAttempt,
   recordCheckoutAccessUnconfirmed,
 } from '@/shared/wedding/checkout-telemetry-client';
+import { resolveWeddingDisplayTexts } from '@/shared/wedding/display-text';
 import { trackWeddingFunnel } from '@/shared/wedding/funnel-client';
 import {
   fetchWeddingAccess,
@@ -41,7 +43,6 @@ import {
 const WIZARD_STEPS = [
   { key: 'names', label: 'Names' },
   { key: 'style', label: 'Style' },
-  { key: 'border', label: 'Border' },
   { key: 'palette', label: 'Colors' },
   { key: 'details', label: 'Details' },
   { key: 'personal', label: 'Personal' },
@@ -79,7 +80,8 @@ const MAX_STYLE_EXAMPLES = 8;
  * would otherwise leak through as undefined.
  */
 interface PersistedWizardState {
-  step: number;
+  // Older drafts used zero-based indices with Border between Style and Colors.
+  step: (typeof WIZARD_STEPS)[number]['key'] | number;
   partner1: string;
   partner2: string;
   weddingDate: string;
@@ -235,23 +237,10 @@ export function WeddingWizard() {
       : 'editorial_rose'
   );
 
-  // step 3: border (admin-managed frame library)
-  // null = no border; otherwise the wedding_frame.id the user picked.
-  const [frameId, setFrameId] = useState<string | null>(
-    typeof persisted.frameId === 'string' ? persisted.frameId : null
-  );
-  const [frames, setFrames] = useState<
-    Array<{
-      id: string;
-      name: string;
-      style: string | null;
-      url: string;
-      thumbnailUrl: string | null;
-    }>
-  >([]);
-  const [framesLoading, setFramesLoading] = useState(false);
+  // Only existing designs and in-flight submissions can have a frame.
+  const [frameId, setFrameId] = useState<string | null>(null);
 
-  // step 4: palette. Default empty = "free choice" - the prompt compiler
+  // step 3: palette. Default empty = "free choice" - the prompt compiler
   // interprets an empty palette as "use a refined full-color palette typical
   // of the style". When the user picks a concrete palette, it overrides;
   // when an example is attached, "Same as example" flips matchExample.palette
@@ -263,7 +252,7 @@ export function WeddingWizard() {
     typeof persisted.customHex === 'string' ? persisted.customHex : ''
   );
 
-  // step 5: details
+  // step 4: details
   const [location, setLocation] = useState(
     typeof persisted.location === 'string' ? persisted.location : ''
   );
@@ -280,7 +269,7 @@ export function WeddingWizard() {
     typeof persisted.customFlower === 'string' ? persisted.customFlower : ''
   );
 
-  // step 6: personal elements
+  // step 5: personal elements
   const [personalElements, setPersonalElements] = useState<string[]>(
     isStringArray(persisted.personalElements) ? persisted.personalElements : []
   );
@@ -297,21 +286,29 @@ export function WeddingWizard() {
   const [uploadingImages, setUploadingImages] = useState(false);
   const MAX_PERSONAL_IMAGES = 2;
 
-  // step 7: review
+  // step 6: review
   const [complexity, setComplexity] = useState<
     WeddingProjectInput['complexity']
   >(
     isWeddingComplexity(persisted.complexity) ? persisted.complexity : 'medium'
   );
 
-  const [step, setStep] = useState(
-    typeof persisted.step === 'number' &&
-      persisted.step >= 0 &&
-      persisted.step < WIZARD_STEPS.length
-      ? persisted.step
-      : 0
-  );
+  const [step, setStep] = useState(0);
+  const stepKey = WIZARD_STEPS[step].key;
+  const stepStart = useRef<HTMLDivElement>(null);
+  const previousStep = useRef(step);
+  useEffect(() => {
+    if (previousStep.current === step) return;
+    previousStep.current = step;
+    const start = stepStart.current;
+    if (!start) return;
+    // Move focus and viewport together, below the fixed header.
+    start.focus({ preventScroll: true });
+    start.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, [step]);
+
   const [submitting, setSubmitting] = useState(false);
+  const [pendingCreation, setPendingCreation] = useState(false);
 
   // Reference image the user arrived with (?exampleId= deep link). Drives
   // the live preview panel: show this photo as the AI style reference, or
@@ -351,16 +348,12 @@ export function WeddingWizard() {
   );
   const [startExamplesLoading, setStartExamplesLoading] = useState(false);
 
-  // Ids of the styles that actually have published example photos. `null`
-  // means "unknown" — while the lookup is in flight, or if it failed — and
-  // in that state every style stays listed, so a flaky response can never
-  // leave the picker empty.
-  const [exampleStyleIds, setExampleStyleIds] = useState<string[] | null>(null);
   const router = useRouter();
   const [access, setAccess] = useState<WeddingClientAccess | null>(null);
   const [paymentState, setPaymentState] = useState<
     'idle' | 'confirming' | 'unconfirmed'
   >('idle');
+  const designStarted = useRef(false);
   const submitInFlight = useRef(false);
   const purchaseResumed = useRef(false);
   const savedProjectId = useRef<string | null>(null);
@@ -371,50 +364,6 @@ export function WeddingWizard() {
         if (!cancelled) setAccess(rights);
       })
       .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // One cheap pass over the catalogue to learn which styles have photos.
-  // Runs once on mount (not gated on the step) so the answer is ready by
-  // the time the user reaches the style step and the grid never has to
-  // reshuffle in front of them.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const resp = await fetch('/api/wedding/examples');
-          const json: ApiEnvelope<{ items: StyleExample[] }> =
-            await resp.json();
-          if (!cancelled && json?.code === 0) {
-            const ids = Array.from(
-              new Set(
-                (json.data?.items ?? [])
-                  .filter((item): item is StyleExample =>
-                    Boolean(item?.imageUrl)
-                  )
-                  .map((item) => item.style)
-              )
-            );
-            // An empty catalogue means we learned nothing usable — treat it
-            // as unknown rather than hiding every style.
-            if (ids.length > 0) {
-              setExampleStyleIds(ids);
-              return;
-            }
-          }
-        } catch {
-          // fall through to the retry
-        }
-        if (cancelled) return;
-        if (attempt === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 400));
-        }
-      }
-      if (!cancelled) setExampleStyleIds(null);
-    })();
     return () => {
       cancelled = true;
     };
@@ -446,9 +395,6 @@ export function WeddingWizard() {
       setStyle(saved.style);
     }
     if (typeof saved.typography === 'string') setTypography(saved.typography);
-    if (typeof saved.frameId === 'string' || saved.frameId === null) {
-      setFrameId(saved.frameId);
-    }
     if (isStringArray(saved.palette) && saved.palette.length > 0) {
       setPalette(saved.palette);
     }
@@ -468,19 +414,42 @@ export function WeddingWizard() {
     if (isStringArray(saved.personalImages))
       setPersonalImages(saved.personalImages);
     if (isWeddingComplexity(saved.complexity)) setComplexity(saved.complexity);
-    if (
-      typeof saved.step === 'number' &&
-      saved.step >= 0 &&
-      saved.step < WIZARD_STEPS.length
-    ) {
-      setStep(saved.step);
+    // Resume the removed Border step at Colors. Store stable keys from now on.
+    const index =
+      typeof saved.step === 'number'
+        ? saved.step > 2
+          ? saved.step - 1
+          : saved.step
+        : WIZARD_STEPS.findIndex((item) => item.key === saved.step);
+    if (Number.isInteger(index) && index >= 0 && index < WIZARD_STEPS.length) {
+      setStep(index);
     }
     if (isMatchExample(saved.matchExample)) {
       setMatchExample({ ...saved.matchExample, elements: false });
     }
 
+    // A persisted request key may already have created a project even if
+    // the response was lost. Resume its immutable submitted choices.
+    try {
+      const pending =
+        !localStorage.getItem(`${draftKey}:return-project`) &&
+        ['guest', 'account'].some((scope) =>
+          localStorage.getItem(`${draftKey}:request:${scope}`)
+        );
+      const inCheckout =
+        localStorage.getItem(`${draftKey}:payment-pending`) === '1';
+      setFrameId(
+        (pending || inCheckout) && typeof saved.frameId === 'string'
+          ? saved.frameId
+          : null
+      );
+      setPendingCreation(pending);
+      if (pending) setStep(WIZARD_STEPS.length - 1);
+    } catch {
+      // Submission reports unavailable durable storage.
+    }
     setIsHydrated(true);
-  }, [isEditMode]);
+  }, [draftKey, isEditMode]);
 
   // Edit-mode prefill: when the result page links back to /create?edit=<id>
   // we fetch the project, hydrate every wizard field from its current
@@ -609,12 +578,11 @@ export function WeddingWizard() {
   //   get overwritten on the next render.
   // - submitting / examplePending / uploadingImages are flags that would
   //   look stuck if a refresh happens mid-flight.
-  // - frames are refetched from the API based on `style`.
   // Edit drafts use a project-specific key and are saved only after prefill,
   // preserving unsaved choices through sign-in without leaking between projects.
   const draftSnapshot = useMemo<PersistedWizardState>(
     () => ({
-      step,
+      step: stepKey,
       partner1,
       partner2,
       weddingDate,
@@ -636,7 +604,7 @@ export function WeddingWizard() {
       matchExample,
     }),
     [
-      step,
+      stepKey,
       partner1,
       partner2,
       weddingDate,
@@ -784,10 +752,7 @@ export function WeddingWizard() {
             : null
         );
 
-        // Default all four "match the example" toggles to ON — the user
-        // arrived with an example, so the "make me the same one" path is
-        // the most useful default. They can override any property by
-        // picking a concrete value (which flips its flag back to false).
+        // Use the example's framing without requiring a separate choice.
         applyMatchExampleDefaults({
           border: true,
           palette: true,
@@ -826,58 +791,6 @@ export function WeddingWizard() {
       setTypography(valid[0] ?? 'editorial_rose');
     }
   }, [style, typography]);
-
-  // Fetch frames matching the current style when the user reaches the
-  // border step (or changes style). The list is short and public, so we
-  // refetch instead of hydrating the full set up front.
-  useEffect(() => {
-    let cancelled = false;
-    const fetchFrames = async () => {
-      setFramesLoading(true);
-      try {
-        const url = `/api/wedding/frames?style=${encodeURIComponent(style)}`;
-        const resp = await fetch(url);
-        const json: ApiEnvelope<{
-          items: Array<{
-            id: string;
-            name: string;
-            style: string | null;
-            url: string;
-            thumbnailUrl: string | null;
-          }>;
-        }> = await resp.json();
-        if (!cancelled && json?.data?.items) {
-          setFrames(json.data.items);
-        }
-      } catch {
-        if (!cancelled) setFrames([]);
-      } finally {
-        if (!cancelled) setFramesLoading(false);
-      }
-    };
-    fetchFrames();
-    return () => {
-      cancelled = true;
-    };
-  }, [style]);
-
-  // Drop a frame selection that isn't offered for the current style (e.g.
-  // the user picked a frame, then went back and switched styles). Without
-  // this, the previous frame stays "selected" while the new style's frame
-  // list doesn't include it - the preview would render nothing but the
-  // summary step still shows the old frame name.
-  //
-  // We also need to be careful not to drop a restored frameId from
-  // localStorage while the frames are still loading: if we ran on every
-  // frames=[] render we'd wipe the user's selection on the very first
-  // render after a refresh. The `framesLoading` guard short-circuits
-  // until the fetch has resolved.
-  useEffect(() => {
-    if (framesLoading) return;
-    setFrameId((current) =>
-      current && frames.some((frame) => frame.id === current) ? current : null
-    );
-  }, [frames, framesLoading]);
 
   // Load the example photos for the selected style once the user is past the
   // names step, and reuse them for both the "Or start from an example" row
@@ -935,7 +848,7 @@ export function WeddingWizard() {
   }, [step, style, startExamplesStyle]);
 
   const canContinue = useCallback(() => {
-    if (step === 0) {
+    if (stepKey === 'names') {
       return (
         partner1.trim().length > 0 &&
         partner2.trim().length > 0 &&
@@ -943,14 +856,14 @@ export function WeddingWizard() {
         partner2.trim().length <= 40
       );
     }
-    if (step === 3) {
+    if (stepKey === 'palette') {
       // Empty palette is a valid choice under the reference-first contract:
       // it means "follow the example" when an example is attached, or
       // "free choice" when there isn't one. Only the upper bound matters.
       return palette.length <= WEDDING_MAX_PALETTE_COLORS;
     }
     return true;
-  }, [step, partner1, partner2, palette.length]);
+  }, [stepKey, partner1, partner2, palette.length]);
 
   const toggleFlower = (flower: string) => {
     setFlowers((current) => {
@@ -991,14 +904,6 @@ export function WeddingWizard() {
     setMatchExample((current) =>
       current.elements ? { ...current, elements: false } : current
     );
-  };
-
-  const selectFrame = (id: string) => {
-    setFrameId(id);
-    setMatchExample((current) => ({
-      ...current,
-      border: false,
-    }));
   };
 
   const togglePaletteColor = (color: string) => {
@@ -1087,6 +992,7 @@ export function WeddingWizard() {
   // intact (?exampleId=, ?style=) — those are read by the example /
   // style effects on the next render and will re-apply their defaults.
   const resetWizard = () => {
+    if (submitInFlight.current) return;
     setStep(0);
     setPartner1('');
     setPartner2('');
@@ -1118,6 +1024,7 @@ export function WeddingWizard() {
       localStorage.removeItem(`${draftKey}:${suffix}`);
     }
     savedProjectId.current = null;
+    setPendingCreation(false);
     purchaseResumed.current = false;
     setPaymentState('idle');
     router.replace(
@@ -1135,6 +1042,7 @@ export function WeddingWizard() {
   const selectStyle = (nextStyle: string) => {
     if (nextStyle === style) return;
     setStyle(nextStyle);
+    setFrameId(null);
 
     const hasAttachedExample =
       Boolean(searchParams.get('exampleId')) ||
@@ -1296,6 +1204,7 @@ export function WeddingWizard() {
     );
     submitInFlight.current = true;
     setSubmitting(true);
+    let navigating = false;
     try {
       // Save the latest controlled inputs synchronously before any redirect.
       const serialized = JSON.stringify({
@@ -1347,7 +1256,13 @@ export function WeddingWizard() {
         setPaymentState('unconfirmed');
         return;
       }
-      if (rights.allowance?.reasonCode === 'daily_limit') {
+      // A lost generation response may already have consumed the last slot.
+      // Let the server replay that key before applying its reservation limit.
+      if (
+        rights.allowance?.reasonCode === 'daily_limit' &&
+        !savedProjectId.current &&
+        !localStorage.getItem(requestKeyStorage)
+      ) {
         toast.error(t('daily_limit'));
         return;
       }
@@ -1364,9 +1279,9 @@ export function WeddingWizard() {
           ? localStorage.getItem('wedding_guest_id')
           : null;
 
-      // Edit mode: send a PATCH so the existing project (and its
-      // generation history) is updated in place. Create mode still
-      // POSTs a brand-new project as before.
+      // Only explicit edit mode mutates a project. Create retries replay the
+      // original POST key: generation may already be running even if its
+      // response was lost, so PATCH would corrupt its input snapshot.
       const payload = {
         partner1: partner1.trim(),
         partner2: partner2.trim(),
@@ -1386,8 +1301,7 @@ export function WeddingWizard() {
         showDate: Boolean(weddingDate),
         // "Same as example" wiring. The exampleId is read from the URL
         // (we kept it as a search param so deep links survive a refresh)
-        // and the matchExample flags carry the four "match the example
-        // image" toggles the user set on the wizard's property pickers.
+        // and matchExample keeps the reference framing and motif preferences.
         // The server resolves the id, fetches the active example, and
         // validates the image URL before persisting it. exampleStyle
         // records the example's own style id so the prompt compiler can
@@ -1398,17 +1312,16 @@ export function WeddingWizard() {
         matchExample,
       };
 
-      const requestUrl =
-        editId || savedProjectId.current
-          ? `/api/projects/${editId || savedProjectId.current}`
-          : '/api/projects';
-      const requestMethod =
-        isEditMode || savedProjectId.current ? 'PATCH' : 'POST';
+      const requestUrl = isEditMode
+        ? `/api/projects/${editId}`
+        : '/api/projects';
+      const requestMethod = isEditMode ? 'PATCH' : 'POST';
       const requestKey = await stableWeddingRequestId(
         localStorage,
         requestKeyStorage,
         `${draftKey}:checkout`
       );
+      if (!isEditMode) setPendingCreation(true);
       const response = await fetch(requestUrl, {
         method: requestMethod,
         headers: {
@@ -1456,7 +1369,6 @@ export function WeddingWizard() {
           ? `${statusLine}: ${apiError}`
           : statusLine || t('submit_error');
         toast.error(detailed, { duration: 8000 });
-        // eslint-disable-next-line no-console
         console.error('[wedding-wizard] save failed', {
           status: response.status,
           method: requestMethod,
@@ -1550,7 +1462,6 @@ export function WeddingWizard() {
           // Next.js's console-error reporter collapses multi-property
           // objects (especially ones whose props are string-shaped) to
           // `{}` in the browser console, which hides the actual error.
-          // eslint-disable-next-line no-console
           console.error(
             `[wedding-wizard] generate failed status=${generateResponse.status} ${generateResponse.statusText || ''} url=${generateResponse.url} ok=${generateResponse.ok} body=${generateRaw || '(empty)'}`
           );
@@ -1564,6 +1475,7 @@ export function WeddingWizard() {
           : `/${document.documentElement.lang}`;
       localStorage.setItem(`${draftKey}:return-project`, projectId);
       window.location.href = `${localePrefix}/design/${projectId}`;
+      navigating = true;
       // Clear the in-progress draft so the next visit to /create starts
       // fresh. We do this after the redirect is queued so the
       // localStorage write doesn't race the navigation. Clear only this
@@ -1579,11 +1491,13 @@ export function WeddingWizard() {
       setPaymentState((current) =>
         current === 'confirming' ? 'unconfirmed' : current
       );
-      // eslint-disable-next-line no-console
       console.error('[wedding-wizard] submit failed', error);
     } finally {
-      submitInFlight.current = false;
-      setSubmitting(false);
+      // location.href schedules navigation; keep the lock until page unload.
+      if (!navigating) {
+        submitInFlight.current = false;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -1637,17 +1551,26 @@ export function WeddingWizard() {
 
   const styleConfig = weddingStyles.find((s) => s.id === style);
 
-  // Only offer styles that have real example photos behind them — a style
-  // with nothing to show would only produce a dead-end preview. The
-  // currently selected style is always kept in the list even without
-  // photos (?style= deep link, restored draft, edit mode) so the user can
-  // still see what is selected and switch away from it deliberately.
-  const selectableStyles = exampleStyleIds
-    ? weddingStyles.filter(
-        (styleOption) =>
-          styleOption.id === style || exampleStyleIds.includes(styleOption.id)
-      )
-    : weddingStyles;
+  function lettering(display: WeddingProjectInput['nameDisplay']) {
+    return resolveWeddingDisplayTexts({
+      partner1: partner1.trim() || 'Emma',
+      partner2: partner2.trim() || 'James',
+      initials: [],
+      weddingDate,
+      nameDisplay: display,
+      showDate: Boolean(weddingDate),
+    });
+  }
+  const selectedText = lettering(nameDisplay);
+  const hasSurname =
+    lettering('surname').headline !== lettering('initials_amp').headline;
+  const nameFormats: WeddingProjectInput['nameDisplay'][] = [
+    'initials_amp',
+    'initials_joined',
+    nameDisplay === 'initials_only' ? 'initials_only' : 'initials_spaced',
+    'full_names',
+  ];
+  if (hasSurname || nameDisplay === 'surname') nameFormats.push('surname');
 
   // Photos of the selected style. Only trusted once the payload has caught up
   // with `style`, so switching style can't flash the previous style's photos.
@@ -1674,90 +1597,102 @@ export function WeddingWizard() {
     previewImage !== null || examplePending || startExamplesLoading || step > 0;
 
   return (
-    <div className="bg-background min-h-screen">
-      <div className="mx-auto max-w-6xl px-4 py-10 md:py-16">
-        <ScrollAnimation>
-          <div className="mx-auto mb-3 max-w-2xl text-center">
-            <h1 className="font-serif text-3xl font-medium text-balance md:text-4xl">
-              {isEditMode ? t('edit_title') : t('title')}
-            </h1>
-            <p className="text-muted-foreground mt-3 text-balance">
-              {isEditMode ? t('edit_description') : t('description')}
+    <div data-wedding-wizard className="bg-background min-h-screen">
+      <div className="mx-auto max-w-6xl px-4 pt-20 pb-10 xl:pt-28">
+        <div className="mx-auto mb-3 max-w-2xl text-center">
+          <h1 className="font-serif text-3xl font-medium text-balance md:text-4xl">
+            {isEditMode ? t('edit_title') : t('title')}
+          </h1>
+          <p className="text-muted-foreground mt-3 text-balance">
+            {isEditMode ? t('edit_description') : t('description')}
+          </p>
+          {(searchParams.get('payment') === 'canceled' ||
+            searchParams.get('checkout') === 'canceled') && (
+            <p role="status" className="mt-3 text-sm">
+              {t('payment_canceled')}
             </p>
-            {(searchParams.get('payment') === 'canceled' ||
-              searchParams.get('checkout') === 'canceled') && (
-              <p role="status" className="mt-3 text-sm">
-                {t('payment_canceled')}
-              </p>
-            )}
-            {searchParams.get('payment') === 'failed' && (
-              <p role="status" className="mt-3 text-sm">
-                {t('payment_failed')}
-              </p>
-            )}
-            {access?.receiptEmailMissing && (
-              <PurchaseReceiptContact namespace="pages.create" />
-            )}
-            {isEditMode && editId && (
-              <p className="text-muted-foreground mt-3 text-xs">
-                <Link
-                  href={`/design/${editId}`}
-                  className="hover:text-foreground underline underline-offset-4"
-                >
-                  {t('edit_back_to_crest')}
-                </Link>
-              </p>
-            )}
-            <p className="text-muted-foreground mt-2 text-xs">
-              <span className="text-foreground font-medium">*</span>{' '}
-              {t('required')} · {t('optional')}
+          )}
+          {searchParams.get('payment') === 'failed' && (
+            <p role="status" className="mt-3 text-sm">
+              {t('payment_failed')}
             </p>
-          </div>
-        </ScrollAnimation>
+          )}
+          {access?.receiptEmailMissing && (
+            <PurchaseReceiptContact namespace="pages.create" />
+          )}
+          {isEditMode && editId && (
+            <p className="text-muted-foreground mt-3 text-xs">
+              <Link
+                href={`/design/${editId}`}
+                className="hover:text-foreground underline underline-offset-4"
+              >
+                {t('edit_back_to_crest')}
+              </Link>
+            </p>
+          )}
+        </div>
 
-        {/* Manual reset. Wipes the in-memory form state AND the
-            localStorage draft so a refresh after this lands on a blank
-            wizard instead of the just-cleared form. We only render the
-            button when there's actually something to reset — otherwise
-            it'd be visual noise on the very first visit. The form is
-            considered "started" as soon as any of these is non-default;
-            we keep the predicate simple so the cost is one short-circuit
-            per render. */}
-        {(partner1 ||
-          partner2 ||
-          weddingDate ||
-          location ||
-          venue ||
-          flowers.length > 0 ||
-          personalElements.length > 0 ||
-          personalImages.length > 0 ||
-          customHex ||
-          customFlower ||
-          customElement ||
-          frameId !== null ||
-          step > 0 ||
-          matchExample.border ||
-          matchExample.palette ||
-          matchExample.flowers ||
-          matchExample.elements) && (
-          <div className="mb-6 flex justify-center">
-            <button
-              type="button"
-              onClick={resetWizard}
-              className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 transition-colors hover:underline"
-            >
-              {t('start_over')}
-            </button>
+        <div
+          ref={stepStart}
+          tabIndex={-1}
+          aria-label={t(`steps.${stepKey}`)}
+          role="group"
+          className="mb-5 scroll-mt-[68px] outline-none xl:scroll-mt-18"
+        >
+          <div className="flex min-h-11 items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-primary shrink-0 text-sm font-semibold tabular-nums">
+                {step + 1} / {WIZARD_STEPS.length}
+              </span>
+              <select
+                className="min-h-11 max-w-44 min-w-0 border-none bg-transparent pr-1 font-medium lg:hidden"
+                aria-label={t(`steps.${stepKey}`)}
+                value={step}
+                disabled={submitting || pendingCreation}
+                onChange={(e) => setStep(Number(e.target.value))}
+              >
+                {WIZARD_STEPS.map((item, idx) => (
+                  <option key={item.key} value={idx} disabled={idx > step}>
+                    {t(`steps.${item.key}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {(partner1 ||
+              partner2 ||
+              weddingDate ||
+              location ||
+              venue ||
+              flowers.length > 0 ||
+              personalElements.length > 0 ||
+              personalImages.length > 0 ||
+              customHex ||
+              customFlower ||
+              customElement ||
+              frameId !== null ||
+              step > 0 ||
+              matchExample.border ||
+              matchExample.palette ||
+              matchExample.flowers ||
+              matchExample.elements) && (
+              <button
+                type="button"
+                onClick={resetWizard}
+                disabled={submitting || pendingCreation}
+                className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 transition-colors hover:underline"
+              >
+                {t('start_over')}
+              </button>
+            )}
           </div>
-        )}
-
-        {/* step indicator */}
-        <div className="mb-10">
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          <div className="hidden flex-wrap items-center justify-center gap-2 lg:flex">
             {WIZARD_STEPS.map((wizardStep, idx) => (
               <button
                 key={wizardStep.key}
                 type="button"
+                disabled={submitting || pendingCreation}
+                aria-current={idx === step ? 'step' : undefined}
+                aria-disabled={idx > step}
                 onClick={() => idx <= step && setStep(idx)}
                 className={cn(
                   'flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-colors',
@@ -1786,19 +1721,20 @@ export function WeddingWizard() {
           </div>
           <Progress
             value={((step + 1) / WIZARD_STEPS.length) * 100}
-            className="mx-auto mt-4 h-1 max-w-md"
+            aria-label={t(`steps.${stepKey}`)}
+            className="h-1 lg:mx-auto lg:mt-4 lg:max-w-md"
           />
         </div>
 
         <div
           className={cn(
-            'grid gap-8',
+            'grid gap-4 lg:gap-8',
             showPreviewPanel && 'lg:grid-cols-[1fr_400px]'
           )}
         >
           {/* controls */}
-          <div className="order-2 min-w-0 lg:order-1">
-            {step === 0 && (
+          <div className="order-2 min-w-0 [overflow-wrap:anywhere] lg:order-1">
+            {stepKey === 'names' && (
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
@@ -1847,25 +1783,13 @@ export function WeddingWizard() {
                       ({t('optional')})
                     </span>
                   </Label>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {(
-                      [
-                        ['initials_amp', 'E & J'],
-                        ['initials_joined', 'EJ'],
-                        ['initials_spaced', 'E · J'],
-                        ['full_names', 'Emma & James'],
-                        ['surname', 'The Millers'],
-                        ['initials_only', 'E J'],
-                      ] as Array<[string, string]>
-                    ).map(([value, preview]) => (
+                  <div className="grid grid-cols-2 gap-2">
+                    {nameFormats.map((value) => (
                       <button
                         key={value}
                         type="button"
-                        onClick={() =>
-                          setNameDisplay(
-                            value as WeddingProjectInput['nameDisplay']
-                          )
-                        }
+                        onClick={() => setNameDisplay(value)}
+                        aria-pressed={nameDisplay === value}
                         className={cn(
                           'rounded-lg border px-3 py-2 text-sm transition-colors',
                           nameDisplay === value
@@ -1873,7 +1797,7 @@ export function WeddingWizard() {
                             : 'hover:border-primary/40'
                         )}
                       >
-                        {preview}
+                        {lettering(value).headline}
                       </button>
                     ))}
                   </div>
@@ -1881,7 +1805,7 @@ export function WeddingWizard() {
               </div>
             )}
 
-            {step === 1 && (
+            {stepKey === 'style' && (
               <div className="space-y-8">
                 <div className="space-y-5">
                   <div className="space-y-3">
@@ -1889,7 +1813,7 @@ export function WeddingWizard() {
                       {t('choose_style')} <span aria-hidden>*</span>
                     </Label>
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      {selectableStyles.map((styleOption) => (
+                      {weddingStyles.map((styleOption) => (
                         <button
                           key={styleOption.id}
                           type="button"
@@ -1937,7 +1861,7 @@ export function WeddingWizard() {
                           {t('see_more_examples')}
                         </Link>
                       </div>
-                      <div className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1">
+                      <div className="grid grid-cols-2 gap-3 min-[360px]:grid-cols-3 sm:grid-cols-4">
                         {styleExamples.map((example) => {
                           const names = example.name
                             .split('&')
@@ -1968,7 +1892,7 @@ export function WeddingWizard() {
                               }}
                               aria-pressed={isSelected}
                               className={cn(
-                                'border-border/60 hover:border-primary/40 group w-28 shrink-0 snap-start overflow-hidden rounded-xl border text-left transition-colors sm:w-32',
+                                'border-border/60 hover:border-primary/40 group min-w-0 overflow-hidden rounded-xl border text-left transition-colors',
                                 isSelected &&
                                   'border-primary ring-primary/30 ring-2'
                               )}
@@ -2030,146 +1954,19 @@ export function WeddingWizard() {
               </div>
             )}
 
-            {step === 2 && (
-              <div className="space-y-6">
-                <div className="space-y-2">
-                  <Label className="text-base">
-                    {t('border')}{' '}
-                    <span className="text-muted-foreground text-xs">
-                      ({t('optional')})
-                    </span>
-                  </Label>
-                  <p className="text-muted-foreground text-sm">
-                    {t('border_hint')}
-                  </p>
-                </div>
-
-                {framesLoading ? (
-                  <div className="text-muted-foreground py-6 text-center text-sm">
-                    {t('border_loading')}
-                  </div>
-                ) : frames.length === 0 ? (
-                  <div className="text-muted-foreground py-6 text-center text-sm">
-                    {t('border_empty')}
-                  </div>
-                ) : (
-                  // Horizontal scroll row. The shadcn embla carousel we used
-                  // previously positioned prev/next buttons absolutely on the
-                  // page edge which clipped off-screen on mobile, and its
-                  // `object-cover` thumbnails were cropping the top/bottom of
-                  // square frame ornaments. A plain overflow-x-auto row with
-                  // `object-contain` solves both: no page overflow, and the
-                  // whole border is visible.
-                  <div className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2">
-                    {/* "Same as example" lives at the front of the row so it
-                        reads as the default choice. The example's border is
-                        baked into its reference image, so selecting this
-                        option tells the generate route to skip the
-                        selected frame and let the AI draw the border. */}
-                    {exampleImage ? (
-                      <button
-                        key="__same_as_example__"
-                        type="button"
-                        onClick={() => {
-                          setFrameId(null);
-                          setMatchExample((current) => ({
-                            ...current,
-                            border: true,
-                          }));
-                        }}
-                        aria-pressed={matchExample.border}
-                        data-selected={matchExample.border}
-                        className={cn(
-                          'w-36 shrink-0 snap-start overflow-hidden rounded-xl border-2 text-left transition-colors sm:w-44',
-                          matchExample.border
-                            ? 'border-primary bg-accent ring-primary/30 shadow-sm ring-2'
-                            : 'hover:border-primary/40 border-transparent'
-                        )}
-                      >
-                        <div className="bg-muted/40 relative aspect-square w-full p-1">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={exampleImage.url}
-                            alt={exampleImage.alt}
-                            className="size-full object-cover"
-                          />
-                          <span className="bg-background/80 absolute right-1 bottom-1 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase shadow">
-                            {t('same_as_example')}
-                          </span>
-                          {matchExample.border ? (
-                            <span
-                              aria-hidden
-                              className="bg-primary text-primary-foreground absolute top-2 right-2 flex size-5 items-center justify-center rounded-full text-xs font-bold shadow"
-                            >
-                              ✓
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="bg-background/90 truncate px-2 py-1 text-xs">
-                          {t('same_as_example')}
-                        </div>
-                      </button>
-                    ) : null}
-                    {frames.map((frame) => (
-                      <button
-                        key={frame.id}
-                        type="button"
-                        onClick={() => selectFrame(frame.id)}
-                        aria-pressed={
-                          !matchExample.border && frameId === frame.id
-                        }
-                        data-selected={
-                          !matchExample.border && frameId === frame.id
-                        }
-                        className={cn(
-                          'w-36 shrink-0 snap-start overflow-hidden rounded-xl border-2 text-left transition-colors sm:w-44',
-                          !matchExample.border && frameId === frame.id
-                            ? 'border-primary bg-accent ring-primary/30 shadow-sm ring-2'
-                            : 'hover:border-primary/40 border-transparent'
-                        )}
-                      >
-                        <div className="bg-wedding-ivory relative aspect-square w-full p-1">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={frame.thumbnailUrl ?? frame.url}
-                            alt={frame.name}
-                            className="size-full object-contain"
-                            loading="lazy"
-                          />
-                          {!matchExample.border && frameId === frame.id ? (
-                            <span
-                              aria-hidden
-                              className="bg-primary text-primary-foreground absolute top-2 right-2 flex size-5 items-center justify-center rounded-full text-xs font-bold shadow"
-                            >
-                              ✓
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="bg-background/90 flex items-center justify-between gap-2 truncate px-2 py-1 text-xs">
-                          {frame.name}
-                          {!matchExample.border && frameId === frame.id ? (
-                            <span className="text-primary shrink-0 font-semibold">
-                              ✓
-                            </span>
-                          ) : null}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {step === 3 && (
+            {stepKey === 'palette' && (
               <div className="space-y-8">
                 <div className="space-y-3">
                   <Label>
-                    {t('choose_palette')} <span aria-hidden>*</span>{' '}
+                    {t('choose_palette')}{' '}
+                    <span className="text-muted-foreground text-xs">
+                      ({t('optional')})
+                    </span>{' '}
                     <span className="text-muted-foreground text-xs">
                       ({palette.length}/{WEDDING_MAX_PALETTE_COLORS})
                     </span>
                   </Label>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {/* "Same as example" first. Selecting it tells the AI to
                         match the example's palette directly; the existing
                         palette remains as a fallback prompt value. */}
@@ -2219,6 +2016,10 @@ export function WeddingWizard() {
                       <button
                         key={paletteOption.id}
                         type="button"
+                        aria-pressed={
+                          !matchExample.palette &&
+                          palette.join() === paletteOption.colors.join()
+                        }
                         onClick={() => {
                           setPalette(paletteOption.colors);
                           setMatchExample((current) => ({
@@ -2298,7 +2099,7 @@ export function WeddingWizard() {
               </div>
             )}
 
-            {step === 4 && (
+            {stepKey === 'details' && (
               <div className="space-y-6">
                 <div className="space-y-3">
                   <Label>
@@ -2427,7 +2228,7 @@ export function WeddingWizard() {
               </div>
             )}
 
-            {step === 5 && (
+            {stepKey === 'personal' && (
               <div className="space-y-6">
                 <div className="space-y-3">
                   <Label>
@@ -2592,7 +2393,7 @@ export function WeddingWizard() {
               </div>
             )}
 
-            {step === 6 && (
+            {stepKey === 'review' && (
               <div className="space-y-6">
                 <div className="rounded-2xl border p-5">
                   <h3 className="font-serif text-lg">{t('summary')}</h3>
@@ -2616,15 +2417,6 @@ export function WeddingWizard() {
                         {t('choose_style')}
                       </dt>
                       <dd>{styleConfig?.name}</dd>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <dt className="text-muted-foreground">{t('border')}</dt>
-                      <dd>
-                        {matchExample.border
-                          ? t('same_as_example')
-                          : (frames.find((frame) => frame.id === frameId)
-                              ?.name ?? t('border_none'))}
-                      </dd>
                     </div>
                     <div className="flex justify-between gap-4">
                       <dt className="text-muted-foreground">
@@ -2685,6 +2477,11 @@ export function WeddingWizard() {
                 <p className="text-muted-foreground text-sm">
                   {t('human_design.compare_intro')}
                 </p>
+                {pendingCreation && !submitting && (
+                  <p role="status" className="text-muted-foreground text-sm">
+                    {t('pending_creation_retry')}
+                  </p>
+                )}
                 {paymentState !== 'idle' && (
                   <p role="status" className="text-muted-foreground text-sm">
                     {t(
@@ -2713,7 +2510,10 @@ export function WeddingWizard() {
                         !isEditPrefilled ||
                         examplePending
                       }
-                      onClick={() => void submit()}
+                      onClick={() => {
+                        if (!submitInFlight.current && paymentState === 'idle') pvEvent('design_submitted');
+                        void submit();
+                      }}
                     >
                       {paymentState === 'confirming'
                         ? t('payment_confirming')
@@ -2738,14 +2538,20 @@ export function WeddingWizard() {
               <Button
                 variant="outline"
                 onClick={() => setStep((s) => Math.max(0, s - 1))}
-                disabled={step === 0}
+                disabled={submitting || pendingCreation || step === 0}
               >
                 {t('back')}
               </Button>
               {step < WIZARD_STEPS.length - 1 ? (
                 <Button
-                  onClick={() => setStep((s) => s + 1)}
-                  disabled={!canContinue()}
+                  onClick={() => {
+                    if (step === 0 && !designStarted.current) {
+                      designStarted.current = true;
+                      pvEvent('design_started');
+                    }
+                    setStep((s) => s + 1);
+                  }}
+                  disabled={submitting || pendingCreation || !canContinue()}
                 >
                   {t('continue')}
                 </Button>
@@ -2753,75 +2559,62 @@ export function WeddingWizard() {
             </div>
           </div>
 
-          {/* live preview — shows the example photo the user clicked in, or,
-              when they start from scratch, a representative photo of the
-              selected style, so the right column always mirrors the current
-              pick and follows along when the style is switched. */}
-          {showPreviewPanel ? (
-            <div className="order-1 min-w-0 lg:order-2">
-              <div className="bg-wedding-ivory sticky top-24 rounded-2xl border p-6">
-                <p className="text-muted-foreground mb-4 text-center text-xs tracking-[0.2em] uppercase">
-                  {t('live_preview')}
-                </p>
+          {showPreviewPanel && (
+            <aside className="order-1 min-w-0 lg:order-2">
+              <div className="bg-wedding-ivory sticky top-24 flex items-center gap-3 rounded-xl border p-2 lg:flex-col lg:p-5">
                 {previewImage ? (
-                  <div className="mx-auto w-full max-w-xs space-y-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={previewImage.url}
-                      alt={previewImage.alt}
-                      className="w-full rounded-xl"
-                    />
-                    <p className="text-center text-xs">
-                      <span className="text-muted-foreground">
-                        {exampleImage
-                          ? t('preview_source_example')
-                          : t('preview_source_style')}
-                      </span>{' '}
-                      <span className="font-medium">
-                        {exampleImage ? previewImage.alt : styleConfig?.name}
-                      </span>
-                    </p>
-                    <p className="text-muted-foreground text-center text-xs">
-                      {t('preview_note')}
-                    </p>
-                  </div>
+                  // The image is an example, not the paid, generated result.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={previewImage.url}
+                    alt={previewImage.alt}
+                    className="size-16 shrink-0 rounded-lg bg-white object-contain lg:size-auto lg:max-h-72 lg:w-full"
+                  />
                 ) : examplePending || startExamplesLoading ? (
                   <div
+                    className="bg-muted size-16 shrink-0 animate-pulse rounded-lg lg:size-64"
                     aria-hidden
-                    className="bg-muted/40 mx-auto aspect-square w-full max-w-xs animate-pulse rounded-xl"
                   />
-                ) : (
-                  // A style with no example photo uploaded yet: show its
-                  // palette swatch rather than an empty panel.
-                  <div className="mx-auto w-full max-w-xs space-y-3">
-                    <div
-                      aria-hidden
-                      className="border-border/60 flex aspect-square w-full items-center justify-center rounded-xl border"
-                      style={{
-                        background: `${styleConfig?.previewColor ?? '#A3AA91'}1A`,
-                      }}
-                    >
-                      <span
-                        className="size-16 rounded-full"
-                        style={{
-                          background: styleConfig?.previewColor ?? '#A3AA91',
-                        }}
-                      />
+                ) : null}
+                <div className="min-w-0 space-y-1 [overflow-wrap:anywhere] lg:text-center">
+                  <p className="text-muted-foreground text-xs">
+                    {previewImage
+                      ? t(
+                          exampleImage
+                            ? 'preview_source_example'
+                            : 'preview_source_style'
+                        )
+                      : examplePending || startExamplesLoading
+                        ? t('start_from_example_loading')
+                        : t('preview_no_photo')}
+                  </p>
+                  <p className="text-sm font-medium">{styleConfig?.name}</p>
+                  {partner1.trim() && partner2.trim() && (
+                    <p className="font-serif text-lg leading-tight lg:text-2xl">
+                      {selectedText.headline}
+                      {selectedText.date && (
+                        <span className="ml-2 text-sm">
+                          {selectedText.date}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  {!matchExample.palette && palette.length > 0 && (
+                    <div className="flex gap-1.5 lg:justify-center">
+                      {palette.map((color) => (
+                        <span
+                          key={color}
+                          title={color}
+                          style={{ backgroundColor: color }}
+                          className="size-5 rounded-full border border-black/15"
+                        />
+                      ))}
                     </div>
-                    <p className="text-center text-xs">
-                      <span className="text-muted-foreground">
-                        {t('preview_source_style')}
-                      </span>{' '}
-                      <span className="font-medium">{styleConfig?.name}</span>
-                    </p>
-                    <p className="text-muted-foreground text-center text-xs">
-                      {t('preview_no_photo')}
-                    </p>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
-          ) : null}
+            </aside>
+          )}
         </div>
       </div>
     </div>

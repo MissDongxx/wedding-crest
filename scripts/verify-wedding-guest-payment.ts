@@ -1,3 +1,4 @@
+import * as pvuv from '../src/shared/wedding/pvuv-server';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -265,6 +266,7 @@ const serviceContext = execute(
   ]) + '\nglobalThis.api={handleCheckoutSuccess,handleWeddingCheckoutResult};',
   {
     ...model,
+    schedulePurchase: pvuv.schedulePurchase,
     assertWeddingPaymentMatches: contract.assertWeddingPaymentMatches,
     receiptEmail: contract.receiptEmail,
     ...paymentTypes,
@@ -350,6 +352,7 @@ class Redirect extends Error {
 }
 const projects = new Map<string, Row>();
 const common: Row = {
+  '@/shared/wedding/pvuv-server':pvuv,
   'next/headers': { cookies: async () => cookieApi },
   'next/navigation': {
     redirect: (url: string) => {

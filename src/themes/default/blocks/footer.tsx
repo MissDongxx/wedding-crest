@@ -23,7 +23,7 @@ export function Footer({
       // overflow-x-hidden防止-footer-撑出水平滚动条
     >
       <div className="container space-y-8 overflow-x-hidden">
-        <div className="grid min-w-0 gap-12 md:grid-cols-5">
+        <div className="grid min-w-0 gap-6 md:grid-cols-5 md:gap-12">
           <div className="min-w-0 space-y-4 break-words md:col-span-2 md:space-y-6">
             {footer.brand ? (
               <BrandLogo brand={footer.brand} appLogo={appLogo} />
@@ -37,7 +37,7 @@ export function Footer({
             ) : null}
           </div>
 
-          <div className="col-span-3 grid min-w-0 gap-6 sm:grid-cols-3">
+          <div className="grid min-w-0 gap-6 sm:grid-cols-3 md:col-span-3">
             {footer.nav?.items.map((item, idx) => (
               <div key={idx} className="min-w-0 space-y-4 text-sm break-words">
                 <span className="block font-medium break-words">
