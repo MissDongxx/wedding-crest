@@ -5,6 +5,10 @@ import NextImage from 'next/image';
 import { ArrowLeft, ArrowUpRight, Download, RotateCcw } from 'lucide-react';
 
 import {
+  takeCrestDetails,
+  type CrestDetails,
+} from '@/shared/wedding/crest-editor';
+import {
   isMonogramTarget,
   openMonogramTarget,
   readAppliedMonogram,
@@ -37,6 +41,13 @@ import {
   type LibraryLetterOptions,
 } from '@/shared/wedding/monogram-library';
 import { monogramImageUrl } from '@/shared/wedding/monogram-maker';
+import {
+  createDownload,
+  exportDimensions,
+  rasterSizes,
+  type Format,
+  type RasterSize,
+} from '@/shared/wedding/monogram-raster';
 
 import styles from './monogram-library.module.css';
 
@@ -147,138 +158,8 @@ const groups: Record<LibraryGroup, [string, string]> = {
 const initialFields = (item: LibraryItem) =>
   Array.from({ length: item.rule[0].length }, (_, i) => item.letters[i] ?? '');
 
-type Format = 'svg' | 'png' | 'jpg';
-const rasterSizes = [1024, 2400, 3600] as const;
-type RasterSize = (typeof rasterSizes)[number];
-const mimeTypes = { png: 'image/png', jpg: 'image/jpeg' } as const;
-
-function exportDimensions(crop: LibraryArtwork['crop'], size: RasterSize) {
-  const [, , w, h] = crop;
-  const factor = size / Math.max(w, h);
-  return [Math.round(w * factor), Math.round(h * factor)] as const;
-}
 const steps = ['font', 'layout', 'colors', 'export'] as const;
 type Step = (typeof steps)[number];
-
-// For placement on stationery, discard the canvas margin, not the visible mark.
-function trimPlacementCanvas(
-  canvas: HTMLCanvasElement,
-  context: CanvasRenderingContext2D
-) {
-  const { width, height } = canvas;
-  const pixels = context.getImageData(0, 0, width, height).data;
-  let left = width,
-    top = height,
-    right = -1,
-    bottom = -1;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (pixels[(y * width + x) * 4 + 3] < 16) continue;
-      left = Math.min(left, x);
-      top = Math.min(top, y);
-      right = Math.max(right, x);
-      bottom = Math.max(bottom, y);
-    }
-  }
-  if (right < left || bottom < top) return canvas;
-  const pad = Math.ceil(Math.max(right - left, bottom - top) * 0.035);
-  left = Math.max(0, left - pad);
-  top = Math.max(0, top - pad);
-  right = Math.min(width - 1, right + pad);
-  bottom = Math.min(height - 1, bottom + pad);
-  const output = document.createElement('canvas');
-  output.width = right - left + 1;
-  output.height = bottom - top + 1;
-  const draw = output.getContext('2d');
-  if (!draw) return canvas;
-  draw.drawImage(
-    canvas,
-    left,
-    top,
-    output.width,
-    output.height,
-    0,
-    0,
-    output.width,
-    output.height
-  );
-  return output;
-}
-
-async function createDownload(
-  svg: string,
-  data: LibraryArtwork,
-  format: Format,
-  size: RasterSize,
-  tint?: string,
-  transparent = false,
-  trimForPlacement = false
-) {
-  const vector = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  if (format === 'svg') return vector;
-  const url = URL.createObjectURL(vector);
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const [, , w, h] = data.crop;
-    const [width, height] = exportDimensions(data.crop, size);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Image export unavailable');
-    const bitmap = data.bitmapOrnament;
-    if (!transparent && (bitmap || format === 'jpg')) {
-      context.fillStyle = data.paper;
-      context.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    if (bitmap) {
-      const [left, top] = data.crop;
-      const ornament = new Image();
-      ornament.src = bitmap.src;
-      await ornament.decode();
-      let layer: HTMLCanvasElement | HTMLImageElement = ornament;
-      if (tint) {
-        const mask = document.createElement('canvas');
-        mask.width = ornament.naturalWidth;
-        mask.height = ornament.naturalHeight;
-        const brush = mask.getContext('2d');
-        if (!brush) throw new Error('Ornament export unavailable');
-        brush.drawImage(ornament, 0, 0);
-        brush.globalCompositeOperation = 'source-in';
-        brush.fillStyle = tint;
-        brush.fillRect(0, 0, mask.width, mask.height);
-        layer = mask;
-      }
-      context.imageSmoothingQuality = 'high';
-      context.drawImage(
-        layer,
-        ((bitmap.x - left) * canvas.width) / w,
-        ((bitmap.y - top) * canvas.height) / h,
-        (bitmap.width * canvas.width) / w,
-        (bitmap.height * canvas.height) / h
-      );
-    }
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const output = trimForPlacement
-      ? trimPlacementCanvas(canvas, context)
-      : canvas;
-    const mime = mimeTypes[format];
-    return await new Promise<Blob>((resolve, reject) => {
-      output.toBlob(
-        (blob) =>
-          blob?.type === mime
-            ? resolve(blob)
-            : reject(new Error('Image export failed')),
-        mime,
-        format === 'jpg' ? 0.92 : undefined
-      );
-    });
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 
 export function MonogramLibrary({ locale }: { locale: string }) {
   const isChinese = locale === 'zh';
@@ -290,6 +171,8 @@ export function MonogramLibrary({ locale }: { locale: string }) {
   const [railGroup, setRailGroup] = useState<LibraryGroup>(
     monogramLibrary[0].group
   );
+  const [personal, setPersonal] = useState<CrestDetails>();
+  const [card, setCard] = useState<string>();
   const [lettersTouched, setLettersTouched] = useState(false);
   const [appearance, setAppearance] = useState<LibraryLetterOptions>({});
   const [paint, setPaint] = useState<{
@@ -364,8 +247,13 @@ export function MonogramLibrary({ locale }: { locale: string }) {
         setItem(style);
         setRailGroup(style.group);
         setStep('font');
-        setLettersTouched(!!draft);
-        setLetters(draft?.letters.map(libraryInitial) ?? initialFields(style));
+        const crest = takeCrestDetails();
+        const initials = crest?.initials;
+        setPersonal(crest);
+        setLettersTouched(!!draft || !!initials);
+        setLetters(
+          initials ?? draft?.letters.map(libraryInitial) ?? initialFields(style)
+        );
         setPaint(draft?.paint ?? {});
         setAppearance({
           font: libraryFontOptions.find(([font]) => font === draft?.font)?.[0],
@@ -428,7 +316,15 @@ export function MonogramLibrary({ locale }: { locale: string }) {
     data && styled && (!wantsGlyphs || glyphs)
       ? !changed
         ? recolorLibraryTrace(data, styled.ink, styled.paper)
-        : renderLibraryLetters(item, styled, shownLetters, glyphs, effective)
+        : renderLibraryLetters(
+            item,
+            styled,
+            personal && shownLetters.some((l) => l && !/^[A-Z]$/.test(l))
+              ? ['', '']
+              : shownLetters,
+            glyphs,
+            effective
+          )
       : undefined;
   const svg =
     styled && mark !== undefined
@@ -450,6 +346,33 @@ export function MonogramLibrary({ locale }: { locale: string }) {
     ? monogramImageUrl(previewSvg)
     : libraryThumbnail(item.id);
   const description = `${item.name} — ${changed && svg ? shownLetters.join('') || copy.preview : copy.original}`;
+  useEffect(() => {
+    if (!personal || !data || !svg) {
+      setCard(undefined);
+      return;
+    }
+    let active = true;
+    void import('@/shared/wedding/personal-stationery')
+      .then(({ personalMonogram }) =>
+        personalMonogram(
+          { ...data, ink: ink ?? data.ink, paper: paper ?? data.paper },
+          svg,
+          personal,
+          letters,
+          tint
+        )
+      )
+      .then((src) => {
+        if (active) setCard(src);
+      })
+      .catch(() => {
+        if (active) setLoadError(item.id);
+      });
+    return () => {
+      active = false;
+    };
+  }, [personal, data, item.id, svg, ink, paper, tint, letters]);
+
   function jumpToStep() {
     requestAnimationFrame(() => {
       const step = document.getElementById('monogram-maker');
@@ -468,7 +391,8 @@ export function MonogramLibrary({ locale }: { locale: string }) {
       setPaint({});
       setLettersTouched(false);
     }
-    if (!duringEdit || !lettersTouched) setLetters(initialFields(style));
+    if (!personal && (!duringEdit || !lettersTouched))
+      setLetters(initialFields(style));
     setExportError(false);
     setApplyError(false);
     setLoadError(undefined);
@@ -528,7 +452,7 @@ export function MonogramLibrary({ locale }: { locale: string }) {
   }
 
   function restore() {
-    setLetters(initialFields(item));
+    setLetters(personal?.initials ?? initialFields(item));
     setLettersTouched(false);
     setAppearance({});
     setExportError(false);
@@ -654,10 +578,16 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                       <div className="bg-wedding-ivory relative aspect-square overflow-hidden">
                         <NextImage
                           src={libraryGalleryThumbnail(entry.id)}
-                          alt=""
-                          fill
+                          alt={
+                            entry.name +
+                            ' wedding monogram, ' +
+                            entry.group +
+                            ' collection'
+                          }
+                          width={720}
+                          height={720}
                           sizes="(min-width: 1180px) 250px, (min-width: 1024px) 23vw, (min-width: 640px) 30vw, 45vw"
-                          className="object-contain"
+                          className="size-full object-contain"
                         />
                       </div>
                       <p className="p-3 font-serif text-sm">{entry.name}</p>
@@ -723,7 +653,7 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                   src={libraryGalleryThumbnail(style.id)}
                   width={60}
                   height={60}
-                  alt=""
+                  alt={style.name + ' monogram'}
                 />
                 <span>{style.name}</span>
               </button>
@@ -767,7 +697,14 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                       spellCheck={false}
                       onFocus={(event) => event.target.select()}
                       onChange={(event) => {
-                        const value = libraryInitial(event.currentTarget.value);
+                        const value = personal
+                          ? (Array.from(
+                              event.currentTarget.value.normalize('NFC')
+                            )
+                              .filter((l) => /\p{L}/u.test(l))
+                              .at(-1)
+                              ?.toUpperCase() ?? '')
+                          : libraryInitial(event.currentTarget.value);
                         setLettersTouched(true);
                         setLetters((existing) => {
                           const next = [...existing];
@@ -796,7 +733,7 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                     src={libraryGalleryThumbnail(item.id)}
                     width={60}
                     height={60}
-                    alt=""
+                    alt={item.name + ' original lettering'}
                   />
                   <span>{copy.savedStyle}</span>
                 </button>
@@ -820,7 +757,7 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                           width={80}
                           height={56}
                           unoptimized
-                          alt=""
+                          alt={name + ' lettering sample'}
                         />
                       )}
                       <span>{name}</span>
@@ -857,7 +794,7 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                   src={libraryGalleryThumbnail(item.id)}
                   width={60}
                   height={60}
-                  alt=""
+                  alt={item.name + ' original layout'}
                 />
                 <span>{copy.savedStyle}</span>
               </button>
@@ -879,7 +816,7 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                           width={80}
                           height={56}
                           unoptimized
-                          alt=""
+                          alt={copy.layoutNames[index] + ' monogram layout'}
                         />
                       )}
                       <span>{copy.layoutNames[index]}</span>
@@ -1048,7 +985,26 @@ export function MonogramLibrary({ locale }: { locale: string }) {
           data-mode={changed ? 'edited' : 'traced'}
           style={{ '--art-ratio': item.ratio } as CSSProperties}
         >
-          {bitmap && data && svg ? (
+          {personal && step !== 'export' ? (
+            card && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={card}
+                width={800}
+                height={980}
+                className={styles.preview}
+                data-personal-monogram
+                alt={[
+                  personal.first,
+                  personal.second,
+                  personal.date,
+                  shownLetters.join(''),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              />
+            )
+          ) : bitmap && data && svg ? (
             <div
               className={`${styles.preview} ${styles.bitmapPreview} ${showTransparency ? styles.checkerboard : ''}`}
               role="img"
@@ -1075,14 +1031,23 @@ export function MonogramLibrary({ locale }: { locale: string }) {
                 }}
                 aria-hidden="true"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {!tint && <img src={bitmap.src} alt="" />}
+                {!tint && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={bitmap.src}
+                    alt=""
+                    width={bitmap.width}
+                    height={bitmap.height}
+                  />
+                )}
               </div>
               {/* Only the independent editable letter layer uses SVG. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={image}
                 alt=""
+                width={data.crop[2]}
+                height={data.crop[3]}
                 data-letter-layer
                 className={styles.bitmapLetters}
               />

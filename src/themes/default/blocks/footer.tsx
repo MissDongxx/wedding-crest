@@ -1,4 +1,4 @@
-import { Link } from '@/core/i18n/navigation';
+import Link from 'next/link';
 import { BrandLogo } from '@/shared/blocks/common/brand-logo';
 import { BuiltWith } from '@/shared/blocks/common/built-with';
 import { ContactForm } from '@/shared/blocks/common/contact-form';

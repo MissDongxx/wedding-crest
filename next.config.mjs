@@ -25,6 +25,8 @@ const nextConfig = {
   // Parallel verification servers must not overwrite the active Turbopack cache.
   distDir: process.env.NEXT_DIST_DIR || '.next',
   output: process.env.VERCEL ? undefined : 'standalone',
+  // Resolve /zh/ directly in middleware instead of Next first removing the slash.
+  skipTrailingSlashRedirect: true,
   reactStrictMode: false,
   pageExtensions: ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
   serverExternalPackages: ['@libsql/client', '@libsql/isomorphic-ws'],

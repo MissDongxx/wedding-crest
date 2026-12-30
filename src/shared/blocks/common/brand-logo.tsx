@@ -1,6 +1,6 @@
 import Image from 'next/image';
 
-import { Link } from '@/core/i18n/navigation';
+import Link from 'next/link';
 import { Brand as BrandType } from '@/shared/types/blocks/common';
 
 /**

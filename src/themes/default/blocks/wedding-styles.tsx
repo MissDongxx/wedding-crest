@@ -74,7 +74,9 @@ export function WeddingStyles({
               {section.title}
             </h2>
             <p className="text-muted-foreground">{section.description}</p>
-            <p className="text-muted-foreground mt-3 text-sm">{section.tip}</p>
+            {section.tip && (
+              <p className="text-muted-foreground mt-3 text-sm">{section.tip}</p>
+            )}
           </div>
         </ScrollAnimation>
 
@@ -117,12 +119,12 @@ export function WeddingStyles({
                         href={`/create?style=${encodeURIComponent(style.id)}&exampleId=${encodeURIComponent(example.id)}`}
                         prefetch={false}
                         className="border-border/40 hover:border-primary/40 block overflow-hidden rounded-lg border transition-colors"
-                        title={example.altText ?? example.name}
-                        aria-label={example.altText ?? example.name}
+                        title={example.altText?.trim() || example.name || 'Illustrated wedding crest'}
+                        aria-label={example.altText?.trim() || example.name || 'Illustrated wedding crest'}
                       >
                         <HomeGalleryImage
                           src={example.imageUrl}
-                          alt={example.altText ?? example.name}
+                          alt={example.altText?.trim() || example.name || 'Illustrated wedding crest'}
                           sizes="(min-width: 1152px) 330px, (min-width: 1024px) 29vw, (min-width: 640px) 45vw, 29vw"
                         />
                       </Link>

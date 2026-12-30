@@ -2,6 +2,8 @@ import { getTranslations, setRequestLocale } from 'next-intl/server';
 
 import { envConfigs } from '@/config';
 import { defaultLocale } from '@/config/locale';
+import { PrintGuide } from '@/shared/components/wedding/print-guide';
+import { homePrintGuide } from '@/shared/content/stationery-guides';
 import { getMetadata } from '@/shared/lib/seo';
 import { getAllConfigs } from '@/shared/models/config';
 import { DynamicPage } from '@/shared/types/blocks/landing';
@@ -123,6 +125,7 @@ export default async function LandingPage({
         />
       )}
       <HomePage page={page} />
+      {locale === 'en' && <PrintGuide {...homePrintGuide} />}
     </>
   );
 }

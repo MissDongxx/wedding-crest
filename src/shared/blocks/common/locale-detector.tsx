@@ -7,7 +7,7 @@ import { useLocale } from 'next-intl';
 
 import { usePathname, useRouter } from '@/core/i18n/navigation';
 import { envConfigs } from '@/config';
-import { localeNames, locales } from '@/config/locale';
+import { languageSwitching, localeNames, locales } from '@/config/locale';
 import { Button } from '@/shared/components/ui/button';
 import { cacheGet, cacheSet } from '@/shared/lib/cache';
 import { getTimestamp } from '@/shared/lib/time';
@@ -17,7 +17,7 @@ const DISMISSED_EXPIRY_DAYS = 1; // Expiry in days
 const PREFERRED_LOCALE_KEY = 'locale';
 
 export function LocaleDetector() {
-  if (envConfigs.locale_detect_enabled !== 'true') {
+  if (!languageSwitching || envConfigs.locale_detect_enabled !== 'true') {
     return null;
   }
 

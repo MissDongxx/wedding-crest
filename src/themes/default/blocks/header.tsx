@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 
-import { Link, usePathname } from '@/core/i18n/navigation';
+import Link from 'next/link';
+import { usePathname } from '@/core/i18n/navigation';
 import { BrandLogo } from '@/shared/blocks/common/brand-logo';
 import { LocaleSelector } from '@/shared/blocks/common/locale-selector';
 import { SmartIcon } from '@/shared/blocks/common/smart-icon';

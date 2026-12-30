@@ -6,7 +6,7 @@ import { Check, Globe, Languages } from 'lucide-react';
 import { useLocale } from 'next-intl';
 
 import { usePathname, useRouter } from '@/core/i18n/navigation';
-import { localeNames } from '@/config/locale';
+import { languageSwitching, localeNames } from '@/config/locale';
 import { Button } from '@/shared/components/ui/button';
 import {
   DropdownMenu,
@@ -16,7 +16,11 @@ import {
 } from '@/shared/components/ui/dropdown-menu';
 import { cacheSet } from '@/shared/lib/cache';
 
-export function LocaleSelector({
+export function LocaleSelector(props: { type?: 'icon' | 'button' }) {
+  return languageSwitching ? <LanguageMenu {...props} /> : null;
+}
+
+function LanguageMenu({
   type = 'icon',
 }: {
   type?: 'icon' | 'button';

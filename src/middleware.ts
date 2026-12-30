@@ -21,88 +21,44 @@ const LEGACY_PREFIXES = [
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Canonicalise www → apex so link equity consolidates on a single host.
-  // http → https is enforced at the Cloudflare edge ("Always Use HTTPS"),
-  // which the Worker cannot reliably observe on its own. Path + query are
-  // preserved.
-  const host = request.headers.get('host') || '';
-  const apexHost = 'weddingcrestdesign.com';
-  if (host === `www.${apexHost}`) {
-    const url = request.nextUrl.clone();
-    url.protocol = 'https:';
-    url.host = apexHost;
-    return NextResponse.redirect(url, 301);
-  }
-
-  // Retire the former remove-watermark product line with a permanent redirect.
-  // These URLs (`/tools/gemini`, `/blog/*`, `/docs/*`, `/shortcuts`,
-  // `/showcases`) were live and crawled under the old brand, so a 301 to the
-  // homepage consolidates whatever equity they carry instead of dropping them
-  // into a soft 404. Locale-prefixed variants (`/zh/blog`, ...) are folded to
-  // the default path first so they resolve in a single hop — `/zh` itself
-  // would otherwise add a second redirect.
   const segments = pathname.split('/').filter(Boolean);
-  const hasLocalePrefix = routing.locales.includes(segments[0] as any);
-  const legacyPath = hasLocalePrefix
-    ? `/${segments.slice(1).join('/')}`
-    : pathname;
-
-  // Preserve existing examples links and search entries after the URL rename.
-  if (legacyPath === '/examples') {
-    const url = request.nextUrl.clone();
-    const localePath =
-      hasLocalePrefix && segments[0] !== routing.defaultLocale
-        ? `/${segments[0]}`
-        : '';
-    url.pathname = `${localePath}/wedding-crest-examples`;
-    return NextResponse.redirect(url, 301);
-  }
-
-  // Only the new, curated English blog URLs are live. Keep retired articles
-  // from the old product redirected rather than reviving the legacy blog.
+  const hasLocalePrefix = routing.locales.includes(segments[0]);
+  const legacyPath = '/' + segments.slice(hasLocalePrefix ? 1 : 0).join('/');
   const isWeddingBlog =
     legacyPath === '/blog' ||
     legacyPath === '/blog/how-to-create-a-wedding-crest';
-  if (isWeddingBlog && hasLocalePrefix && segments[0] !== 'en') {
-    const url = request.nextUrl.clone();
-    url.pathname = legacyPath;
-    return NextResponse.redirect(url, 308);
-  }
-
-  if (
+  const retired =
     !isWeddingBlog &&
     LEGACY_PREFIXES.some(
-      (prefix) => legacyPath === prefix || legacyPath.startsWith(`${prefix}/`)
-    )
-  ) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/';
-    url.search = '';
-    return NextResponse.redirect(url, 301);
+      (prefix) => legacyPath === prefix || legacyPath.startsWith(prefix + '/')
+    );
+
+  // Combine host, locale, slash and legacy alias changes into a single hop.
+  // Keep the existing Thai entry point, including its wizard query parameters.
+  const destination = retired
+    ? '/'
+    : legacyPath === '/examples'
+      ? '/wedding-crest-examples'
+      : segments[0] === 'th' && legacyPath === '/create'
+        ? '/th/create'
+        : legacyPath;
+  const apex = 'weddingcrestdesign.com';
+  const www = request.headers.get('host') === 'www.' + apex;
+  if (www || pathname !== destination) {
+    const url = new URL(request.url);
+    if (www) {
+      url.protocol = 'https:';
+      url.host = apex;
+    }
+    url.pathname = destination;
+    if (retired) url.search = '';
+    return NextResponse.redirect(
+      url,
+      request.method === 'GET' || request.method === 'HEAD' ? 301 : 308
+    );
   }
 
-  // Localized homepages (/zh, /ko, ...) no longer exist — only the English
-  // homepage is served. The homepage route is `force-static` with
-  // `dynamicParams = false`, so any other locale would 404; redirect those
-  // root URLs to the canonical homepage so already-indexed URLs consolidate
-  // instead of dropping out of the index.
-  const rootLocaleMatch = /^\/([a-zA-Z]{2}(?:-[a-zA-Z]{2})?)$/.exec(pathname);
-  if (
-    rootLocaleMatch &&
-    routing.locales.includes(rootLocaleMatch[1] as any) &&
-    rootLocaleMatch[1] !== routing.defaultLocale
-  ) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/';
-    return NextResponse.redirect(url, 308);
-  }
-
-  // Handle internationalization first
   const intlResponse = intlMiddleware(request);
-  // These guides exist only in English. next-intl otherwise advertises
-  // translated URLs in the HTTP Link header even though they redirect.
-  // Keep the article's explicit en/x-default alternates in its HTML metadata.
-  if (isWeddingBlog) intlResponse.headers.delete('Link');
 
   // Extract locale from pathname
   const locale = pathname.split('/')[1];

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowDownToLine, ArrowUpRight } from 'lucide-react';
 
+import { takeCrestDetails } from '@/shared/wedding/crest-editor';
 import {
   editAppliedMonogramPath,
   readAppliedMonogram,
@@ -118,6 +119,7 @@ export function TableNumberMaker() {
   const [welcomeMatch, setWelcomeMatch] = useState<WelcomeMatch>();
   const [matchingOpen, setMatchingOpen] = useState(false);
   const [welcomeSource, setWelcomeSource] = useState<WelcomeTableSource>();
+  const [crestMark, setCrestMark] = useState<string>();
   const [ready, setReady] = useState(false);
   const [matchArt, setMatchArt] = useState<Record<string, MatchingMaterials>>(
     {}
@@ -130,9 +132,10 @@ export function TableNumberMaker() {
         if (mounted) setAutumnArtwork(artwork);
       })
       .catch(() => {});
+    const crest = takeCrestDetails();
     let previousSource: WelcomeTableSource | undefined;
     try {
-      const draft = sessionStorage.getItem(tableDraftKey);
+      const draft = !crest && sessionStorage.getItem(tableDraftKey);
       if (draft) {
         const saved = JSON.parse(draft);
         setNumberPlacement(readTableNumberPlacement(saved?.numberPlacement));
@@ -163,7 +166,7 @@ export function TableNumberMaker() {
     } catch {}
 
     try {
-      const payload = sessionStorage.getItem(welcomeTableHandoff);
+      const payload = !crest && sessionStorage.getItem(welcomeTableHandoff);
       if (payload) {
         sessionStorage.removeItem(welcomeTableHandoff);
         const {
@@ -212,17 +215,28 @@ export function TableNumberMaker() {
       }
     } catch {}
 
-    try {
-      const handoff = readTableMonogram(
-        sessionStorage.getItem(tableNumberHandoff)
-      );
-      const libraryDesign = readAppliedMonogram('table-number');
-      setApplied(libraryDesign);
-      if (handoff || libraryDesign) {
-        setMonogram(libraryDesign ? undefined : handoff);
-        measure('table_number_monogram_applied', { source: 'monogram_maker' });
-      }
-    } catch {}
+    if (!crest)
+      try {
+        const handoff = readTableMonogram(
+          sessionStorage.getItem(tableNumberHandoff)
+        );
+        const libraryDesign = readAppliedMonogram('table-number');
+        setApplied(libraryDesign);
+        if (handoff || libraryDesign) {
+          setMonogram(libraryDesign ? undefined : handoff);
+          measure('table_number_monogram_applied', {
+            source: 'monogram_maker',
+          });
+        }
+      } catch {}
+    if (crest) {
+      setMonogram(undefined);
+      setApplied(undefined);
+      setCrestMark(crest.mark);
+      setMode('shop');
+      setNames([crest.first, crest.second].filter(Boolean).join(' & '));
+      setDate(crest.date ? formatSignDate(crest.date) : '');
+    }
     const linked = new URLSearchParams(window.location.search).get('style');
     if (isTableTemplate(linked)) {
       setTemplate(linked);
@@ -243,7 +257,7 @@ export function TableNumberMaker() {
       const spec = matchingSpec(id, welcomeMatch);
       if (!spec) continue;
       const key = matchingKey(spec);
-      void loadMatchingMaterials(spec)
+      void loadMatchingMaterials(spec, Boolean(crestMark))
         .then((art) => {
           if (active) setMatchArt((current) => ({ ...current, [key]: art }));
         })
@@ -252,7 +266,7 @@ export function TableNumberMaker() {
     return () => {
       active = false;
     };
-  }, [matchingOpen, template, welcomeMatch]);
+  }, [matchingOpen, template, welcomeMatch, crestMark]);
 
   const matching = matchingSpec(template, welcomeMatch);
   const count = Number(countInput);
@@ -269,7 +283,8 @@ export function TableNumberMaker() {
     names,
     date,
     monogram,
-    monogramPng: applied?.png,
+    hasCrest: Boolean(crestMark),
+    monogramPng: crestMark ?? applied?.png,
     numberPlacement,
     autumnArtwork,
     welcomeMatch,
@@ -299,11 +314,11 @@ export function TableNumberMaker() {
   });
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || crestMark) return;
     try {
       sessionStorage.setItem(tableDraftKey, draftJson);
     } catch {}
-  }, [ready, draftJson]);
+  }, [ready, draftJson, crestMark]);
 
   function saveDraft() {
     try {
@@ -361,7 +376,7 @@ export function TableNumberMaker() {
             ...design,
             autumnArtwork: printArtwork,
             matchingMaterials: matching
-              ? await loadMatchingMaterials(matching)
+              ? await loadMatchingMaterials(matching, Boolean(crestMark))
               : undefined,
           },
           mode,
@@ -441,7 +456,10 @@ export function TableNumberMaker() {
     <main className={styles.page}>
       <div className={styles.shell}>
         <h1>Wedding Table Number Maker</h1>
-        <div id="table-number-editor" className={`${styles.editor} scroll-mt-20`}>
+        <div
+          id="table-number-editor"
+          className={`${styles.editor} scroll-mt-20`}
+        >
           <div className={styles.proof}>
             <div className={styles.proofBar}>
               <span aria-live="polite">
@@ -640,7 +658,9 @@ export function TableNumberMaker() {
 
               <details
                 className={styles.personalize}
-                onToggle={(event) => setNumberLayoutOpen(event.currentTarget.open)}
+                onToggle={(event) =>
+                  setNumberLayoutOpen(event.currentTarget.open)
+                }
               >
                 <summary>Table number layout</summary>
                 <div className={styles.numberLayout}>
@@ -726,7 +746,7 @@ export function TableNumberMaker() {
                       onChange={(e) => setInk(e.currentTarget.value)}
                     />
                   </label>
-                  {!monogram && !applied && (
+                  {!crestMark && !monogram && !applied && (
                     <Link
                       href="/wedding-monogram-maker#monogram-maker"
                       onClick={saveDraft}
@@ -757,7 +777,11 @@ export function TableNumberMaker() {
                   <div className={styles.appliedActions}>
                     {(applied || monogram?.editable) && (
                       <Link
-                        href={applied ? editAppliedMonogramPath('table-number', applied) : tableNumberMonogramEditPath}
+                        href={
+                          applied
+                            ? editAppliedMonogramPath('table-number', applied)
+                            : tableNumberMonogramEditPath
+                        }
                         onClick={saveDraft}
                       >
                         Edit monogram
@@ -773,8 +797,13 @@ export function TableNumberMaker() {
             <div className={styles.desktopAction}>{downloadAction}</div>
           </form>
         </div>
-        <section className={styles.printGuide} aria-labelledby="table-number-print-guide">
-          <h2 id="table-number-print-guide">How to print and place table numbers</h2>
+        <section
+          className={styles.printGuide}
+          aria-labelledby="table-number-print-guide"
+        >
+          <h2 id="table-number-print-guide">
+            How to print and place table numbers
+          </h2>
           <h3>Arrange tables 1 to 20</h3>
           <p>
             Leave Tables set to 20 for a complete set. Home printing lays the
@@ -795,22 +824,22 @@ export function TableNumberMaker() {
           <p>
             Choose Letter or A4 to match the paper in your printer and turn off
             Fit to Page. Use the short lines outside each corner to line up a
-            ruler or paper trimmer. The Print shop file is already sized to
-            4 × 6 or 5 × 7 in and has no crop marks; ask the shop if it needs
-            a bleed version.
+            ruler or paper trimmer. The Print shop file is already sized to 4 ×
+            6 or 5 × 7 in and has no crop marks; ask the shop if it needs a
+            bleed version.
           </p>
           <h3>Choose paper for your holders</h3>
           <p>
             Use matte cardstock to reduce glare under reception lights. Pick a
-            weight your printer supports and test one sheet first, especially
-            if the design has a dark background. A freestanding holder may need
+            weight your printer supports and test one sheet first, especially if
+            the design has a dark background. A freestanding holder may need
             stiffer stock than a frame or clip.
           </p>
           <h3>Table numbers are not a seating chart</h3>
           <p>
             The seating chart at the entrance tells guests which table they’re
-            assigned to. A number card identifies the table in the room. Use
-            the same numbers on both and face the cards toward the aisle.
+            assigned to. A number card identifies the table in the room. Use the
+            same numbers on both and face the cards toward the aisle.
           </p>
         </section>
         <nav

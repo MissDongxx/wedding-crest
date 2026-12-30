@@ -51,6 +51,7 @@ export type TableDesign = {
   date: string;
   monogram?: TableMonogram;
   monogramPng?: string;
+  hasCrest?: boolean;
   numberPlacement?: TableNumberPlacement;
   autumnArtwork?: string;
   welcomeMatch?: WelcomeMatch;
@@ -205,14 +206,23 @@ export function tableCardSvg(
     const plate = art?.plate
       ? `<image width="300" height="420" href="${art.plate}" preserveAspectRatio="none"/>`
       : `<rect width="300" height="420" fill="${palette.paper}"/><rect x="18" y="18" width="264" height="384" fill="none" stroke="${palette.accent}"/>`;
+    // [top, side] in the shared 300 × 420 card coordinate system.
+    const slots: Record<string, [number, number]> = {
+      coast: [58, 82],
+      rose: [51, 84],
+      meadow: [64, 76],
+      ribbon: [73, 72],
+      olive: [48, 88],
+    };
+    const [top, side] = (design.hasCrest && slots[template.id]) || [74, 62];
     const mark = monogramUrl
-      ? `<image x="${textX - 31}" y="74" width="62" height="62" href="${monogramUrl}"/>`
+      ? `<image x="${textX - side / 2}" y="${top}" width="${side}" height="${side}" href="${monogramUrl}"/>`
       : '';
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 300 420" preserveAspectRatio="none" aria-label="Table ${number}" data-welcome-template="${template.id}">
     ${matchedFont}${plate}${mark}
     <g text-anchor="middle" fill="${color}" font-family="Georgia, serif">
     ${placeTableNumber(
-      `<text x="${textX}" y="${monogramUrl ? 155 : 143}" font-size="11" letter-spacing="3">TABLE</text>
+      `<text x="${textX}" y="${monogramUrl ? Math.max(155, top + side + 16) : 143}" font-size="11" letter-spacing="3">TABLE</text>
        <text x="${textX}" y="${numberY}" font-size="${numberSize}">${number}</text>`,
       design.numberPlacement,
       300,

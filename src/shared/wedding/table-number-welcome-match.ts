@@ -188,9 +188,12 @@ function loadMatchingFont(file: string) {
 }
 
 export function loadMatchingMaterials(
-  spec: NonNullable<ReturnType<typeof matchingSpec>>
+  spec: NonNullable<ReturnType<typeof matchingSpec>>,
+  hasCrest = false
 ) {
-  const key = matchingKey(spec);
+  const adjustBorder =
+    hasCrest && ['rose', 'ribbon'].includes(spec.template.id);
+  const key = matchingKey(spec) + (adjustBorder ? '/crest' : '');
   let pending = finished.get(key);
   if (!pending) {
     const { template, appearance } = spec;
@@ -203,7 +206,7 @@ export function loadMatchingMaterials(
             pinyon: 'welcome-reference/pinyonscript',
           }[appearance.nameFont];
     pending = Promise.all([
-      makeSignOrnamentPlate(template, appearance),
+      makeSignOrnamentPlate(template, appearance, adjustBorder),
       loadMatchingFont(font).catch(() => undefined),
     ])
       .then(([plate, font]) => ({ plate, font }))

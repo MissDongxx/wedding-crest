@@ -138,18 +138,22 @@ export function getPostgresDb() {
   // back to /sign-in, because `getSignUser()` turns a timed-out session lookup
   // into "not signed in".
   //
-  // Only take this branch where the context really is request-scoped. In dev we
-  // fall through to the configured singleton pool below, which keeps the
-  // connection warm across requests.
+  // Local next start also gets the process-wide OpenNext context, but runs
+  // in production mode. Its shared Hyperdrive adapter can stall when queries
+  // are pipelined. Allow two independent sockets, one query at a time each.
+  // Real Workers retain the original per-request client and socket limits.
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd || (isHyperdrive && isCloudflareWorker)) {
     const requestKey = currentRequestKey();
     const cached = requestKey ? requestConnections.get(requestKey) : undefined;
     if (cached) return cached.db;
 
+    const localBinding = isHyperdrive && !isCloudflareWorker;
     const pgClient = postgres(databaseUrl, {
       prepare: false,
-      max: 1,
+      max: localBinding ? 2 : 1,
+      // postgres.js counts queued statements *after* the active statement.
+      ...(localBinding ? { max_pipeline: 0 } : {}),
       idle_timeout: 20,
       // Hyperdrive is fronted by the Supabase pooler; a cold pool can take
       // longer than the original 5s to hand back a connection, and every

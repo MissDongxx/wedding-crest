@@ -660,17 +660,26 @@ export function drawReferenceSign(
       type(date, 300, 0.805, 'cinzel', 19, { tracking: 1, max: 430 });
       break;
     }
-    case 'rose':
-      inkArt('rose', v === 2 ? 315 : -38, -33, v === 2 ? 330 : 371, ry(0.355), {
-        flip: v === 2,
-        alpha: 0.92,
-      });
+    case 'rose': {
+      // Keep both floral sprays in the corners, clear of the crest and date.
+      const inset = details.hasCrest && v === 0;
       inkArt(
         'rose',
-        v === 2 ? -41 : 288,
-        ry(0.69),
-        v === 2 ? 352 : 331,
-        ry(0.331),
+        v === 2 ? 315 : -38,
+        -33,
+        inset ? 242 : v === 2 ? 330 : 371,
+        ry(inset ? 0.264 : 0.355),
+        {
+          flip: v === 2,
+          alpha: 0.92,
+        }
+      );
+      inkArt(
+        'rose',
+        inset ? 394 : v === 2 ? -41 : 288,
+        ry(inset ? 0.77 : 0.69),
+        inset ? 230 : v === 2 ? 352 : 331,
+        ry(inset ? 0.255 : 0.331),
         { turn: Math.PI, flip: v === 2, alpha: 0.92 }
       );
       caps('welcome', 0.28, 24, { tracking: 7.5 });
@@ -687,6 +696,7 @@ export function drawReferenceSign(
         });
       finish(0.762, { tracking: 3.2 });
       break;
+    }
     case 'olive':
       if (v === 2) {
         inkArt('olive', 158, ry(0.082), 284, ry(0.27), { alpha: 0.96 });
@@ -801,10 +811,17 @@ export function drawReferenceSign(
           );
         });
       } else
-        inkArt('ribbon', 39, ry(0.063), 522, ry(0.85), {
-          fill: true,
-          alpha: v === 0 ? 1 : 0.78,
-        });
+        inkArt(
+          'ribbon',
+          39,
+          ry(details.hasCrest && v === 0 ? 0.022 : 0.063),
+          522,
+          ry(details.hasCrest && v === 0 ? 0.891 : 0.85),
+          {
+            fill: true,
+            alpha: v === 0 ? 1 : 0.78,
+          }
+        );
       caps('welcome to', 0.363, 17, { tracking: 3 });
       caps('our wedding', 0.409, 17, { tracking: 3 });
       if (v === 1)
@@ -895,12 +912,23 @@ export function drawReferenceSign(
       desert: [0.148, 0.153, 0.148],
     }[sceneId][v];
     const x = sceneId === 'olive' && v !== 2 ? 356 : 300;
+    // On the five crest templates, use the open area between the ornament
+    // and the heading. The ribbon's lower margin is reserved for the date.
+    const slots: Record<string, [number, number, number]> = {
+      'coast-porcelain-script': [0.16, 136, 0.16],
+      rose: [0.145, 164, 0.17],
+      meadow: [0.226, 126, 0.148],
+      ribbon: [0.244, 122, 0.142],
+      olive: [0.13, 160, 0.166],
+    };
+    const [center, maxWidth, maxHeight] = (details.hasCrest &&
+      slots[template.id]) || [y, 106, 0.105];
     const scale = Math.min(
-      106 / monogram.naturalWidth,
-      (h * 0.105) / monogram.naturalHeight
+      maxWidth / monogram.naturalWidth,
+      (h * maxHeight) / monogram.naturalHeight
     );
     const w = monogram.naturalWidth * scale;
     const height = monogram.naturalHeight * scale;
-    ctx.drawImage(monogram, x - w / 2, ry(y) - height / 2, w, height);
+    ctx.drawImage(monogram, x - w / 2, ry(center) - height / 2, w, height);
   }
 }

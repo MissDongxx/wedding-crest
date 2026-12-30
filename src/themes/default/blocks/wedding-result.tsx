@@ -41,7 +41,6 @@ import {
   observeWeddingExposure,
   trackWeddingFunnel,
 } from '@/shared/wedding/funnel-client';
-import { WEDDING_PACK_PRICING } from '@/shared/wedding/pricing';
 import {
   requestWeddingCheckout,
   stableWeddingRequestId,
@@ -79,6 +78,7 @@ interface GenerationData {
 }
 
 interface ProjectData {
+  initials?: string[];
   id: string;
   status: 'draft' | 'generating' | 'complete' | 'failed';
   partner1: string;
@@ -376,6 +376,35 @@ export function WeddingResult({ projectId }: { projectId: string }) {
   }, [fetchJob, pollEpoch]);
 
   const project = data?.project;
+  // Preview and ZIP use the same copy, date visibility and project colors.
+  const packDetails = useMemo(() => {
+    if (!project) return;
+    return {
+      partner1: project.partner1,
+      partner2: project.partner2,
+      dateLabel: (() => {
+        const value = project.showDate ? project.weddingDate : null;
+        if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+        const date = new Date(`${value}T12:00:00Z`);
+        if (
+          Number.isNaN(date.getTime()) ||
+          date.toISOString().slice(0, 10) !== value
+        )
+          return '';
+        return new Intl.DateTimeFormat(locale, {
+          dateStyle: 'long',
+          timeZone: 'UTC',
+        }).format(date);
+      })(),
+      palette: project.palette,
+      invitationHeading: t('preview.invitation_heading'),
+      welcomeHeading: t('preview.welcome_heading'),
+      thanksHeading: t('preview.thanks_heading'),
+      invitationBody: t('preview.invitation_body'),
+      welcomeBody: t('preview.welcome_body'),
+      thanksBody: t('preview.thanks_body'),
+    };
+  }, [project, locale, t]);
   const generations = useMemo(
     () =>
       [...(data?.generations ?? [])]
@@ -431,7 +460,8 @@ export function WeddingResult({ projectId }: { projectId: string }) {
   );
 
   const downloadIdentityPack = useCallback(async () => {
-    if (!project || !selectedGeneration || downloading || busy) return;
+    if (!project || !packDetails || !selectedGeneration || downloading || busy)
+      return;
     void trackWeddingFunnel(
       'download_clicked',
       project.id,
@@ -475,31 +505,10 @@ export function WeddingResult({ projectId }: { projectId: string }) {
       const { completeWeddingImagePack } = await import(
         '@/shared/wedding/image-pack'
       );
-      const blob = await completeWeddingImagePack(await response.blob(), {
-        partner1: project.partner1,
-        partner2: project.partner2,
-        dateLabel: (() => {
-          const value = project.weddingDate;
-          if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
-          const date = new Date(`${value}T12:00:00Z`);
-          if (
-            Number.isNaN(date.getTime()) ||
-            date.toISOString().slice(0, 10) !== value
-          )
-            return '';
-          return new Intl.DateTimeFormat(locale, {
-            dateStyle: 'long',
-            timeZone: 'UTC',
-          }).format(date);
-        })(),
-        palette: project.palette,
-        invitationHeading: t('preview.invitation_heading'),
-        welcomeHeading: t('preview.welcome_heading'),
-        thanksHeading: t('preview.thanks_heading'),
-        invitationBody: t('preview.invitation_body'),
-        welcomeBody: t('preview.welcome_body'),
-        thanksBody: t('preview.thanks_body'),
-      });
+      const blob = await completeWeddingImagePack(
+        await response.blob(),
+        packDetails
+      );
       const disposition = response.headers.get('content-disposition') || '';
       const fileNameMatch = disposition.match(/filename="([^"]+)"/i);
       const objectUrl = URL.createObjectURL(blob);
@@ -522,7 +531,7 @@ export function WeddingResult({ projectId }: { projectId: string }) {
     } finally {
       setDownloading(false);
     }
-  }, [project, selectedGeneration, downloading, busy, guestId, t, locale]);
+  }, [project, selectedGeneration, downloading, busy, guestId, t, packDetails]);
 
   const requireGenerationAccess = useCallback(() => {
     if (!data) return true;
@@ -982,9 +991,8 @@ export function WeddingResult({ projectId }: { projectId: string }) {
                 : 'hover:border-primary/40'
             )}
           >
-            <CrestMini
+            <AiCrestImage
               generation={gen}
-              paid={paid}
               alt={`${project.partner1} and ${project.partner2} wedding crest option ${idx + 1}`}
             />
             <p className="text-muted-foreground mt-2 text-center text-xs">
@@ -1124,17 +1132,11 @@ export function WeddingResult({ projectId }: { projectId: string }) {
                 <div data-funnel-result>
                   <AiCrestImage
                     generation={selectedGeneration}
-                    paid={paid}
                     alt={`${project.partner1} and ${project.partner2} wedding crest`}
                     className="w-full"
                   />
                 </div>
               </button>
-              {!paid && isComplete && (
-                <p className="text-muted-foreground mt-4 text-center text-xs">
-                  {t('preview_watermark')}
-                </p>
-              )}
             </div>
 
             {isComplete && selectedGeneration?.sourceImageUrl && (
@@ -1151,15 +1153,6 @@ export function WeddingResult({ projectId }: { projectId: string }) {
                     <p className="font-serif text-xl">{t('unlock_title')}</p>
                     <p className="text-muted-foreground mt-2 text-sm">
                       {t('unlock_description')}
-                    </p>
-
-                    <p className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <span className="font-serif text-2xl">
-                        {WEDDING_PACK_PRICING.price}
-                      </span>
-                      <span className="text-muted-foreground text-sm">
-                        {t('unlock_unit')}
-                      </span>
                     </p>
                   </>
                 )}
@@ -1255,14 +1248,16 @@ export function WeddingResult({ projectId }: { projectId: string }) {
               </div>
             )}
 
-            {isComplete && selectedGeneration?.sourceImageUrl && (
+            {isComplete && packDetails && selectedGeneration?.sourceImageUrl && (
               <div className="lg:col-start-1">
                 <WeddingApplicationPreview
+                  key={JSON.stringify([selectedGeneration.id, selectedGeneration.sourceImageUrl, paid, project.partner1, project.partner2, project.initials, project.showDate, project.weddingDate, project.palette, locale])}
+                  projectId={project.id}
+                  generationId={selectedGeneration.id}
+                  initials={project.initials}
                   imageUrl={selectedGeneration.sourceImageUrl}
-                  partner1={project.partner1}
-                  partner2={project.partner2}
+                  pack={packDetails}
                   date={project.showDate ? project.weddingDate : null}
-                  palette={project.palette}
                   paid={paid}
                 />
               </div>
@@ -1475,9 +1470,8 @@ export function WeddingResult({ projectId }: { projectId: string }) {
                       {t('candidate_label', { index: previewIndex + 1 })}
                     </DialogTitle>
                     <div className="bg-wedding-ivory rounded-2xl border p-4 sm:p-8">
-                      <CrestMini
+                      <AiCrestImage
                         generation={generations[previewIndex]}
-                        paid={paid}
                         alt={`${project.partner1} and ${project.partner2} wedding crest option ${previewIndex + 1}`}
                         className="mx-auto w-full max-w-2xl"
                       />
@@ -1499,35 +1493,12 @@ export function WeddingResult({ projectId }: { projectId: string }) {
   );
 }
 
-function CrestMini({
-  generation,
-  paid,
-  alt,
-  className,
-}: {
-  generation: GenerationData;
-  paid: boolean;
-  alt: string;
-  className?: string;
-}) {
-  return (
-    <AiCrestImage
-      generation={generation}
-      paid={paid}
-      alt={alt}
-      className={className}
-    />
-  );
-}
-
 function AiCrestImage({
   generation,
-  paid,
   alt,
   className,
 }: {
   generation: GenerationData | undefined;
-  paid: boolean;
   alt: string;
   className?: string;
 }) {
@@ -1548,21 +1519,6 @@ function AiCrestImage({
         alt={alt}
         className="h-full w-full object-contain"
       />
-      {!paid && (
-        <div
-          className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 place-items-center overflow-hidden"
-          aria-hidden="true"
-        >
-          {Array.from({ length: 9 }, (_, index) => (
-            <span
-              key={index}
-              className="-rotate-12 text-[7px] font-normal tracking-[0.1em] whitespace-nowrap text-stone-600/10 sm:text-[9px]"
-            >
-              Wedding Crest · Preview
-            </span>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

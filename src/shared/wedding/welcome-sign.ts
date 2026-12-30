@@ -10,7 +10,12 @@ export const signSizes = {
   '24x36': [24, 36],
 } as const;
 export type SignSize = keyof typeof signSizes;
-export type SignDetails = { first: string; second: string; date: string };
+export type SignDetails = {
+  first: string;
+  second: string;
+  date: string;
+  hasCrest?: boolean;
+};
 export const sampleDetails = {
   first: 'Charlotte',
   second: 'Henry',
@@ -254,7 +259,8 @@ export async function loadSignResources(template: SignTemplate) {
 
 export async function makeSignOrnamentPlate(
   template: SignTemplate,
-  appearance: SignAppearance
+  appearance: SignAppearance,
+  hasCrest = false
 ) {
   await loadSignArtwork(template);
   const canvas = document.createElement('canvas');
@@ -267,7 +273,7 @@ export async function makeSignOrnamentPlate(
     drawReferenceSign(
       ctx,
       template,
-      { first: '', second: '', date: '' },
+      { first: '', second: '', date: '', hasCrest },
       900,
       '',
       artwork,

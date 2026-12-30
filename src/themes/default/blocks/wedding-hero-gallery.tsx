@@ -69,12 +69,12 @@ export function WeddingHeroGallery() {
             href={`/create?style=${encodeURIComponent(example.style)}&exampleId=${encodeURIComponent(example.id)}`}
             prefetch={false}
             className="group border-border/60 bg-card hover:border-primary/40 relative overflow-hidden rounded-2xl border p-4 shadow-sm transition-colors md:p-6"
-            title={example.altText ?? example.name}
-            aria-label={example.altText ?? example.name}
+            title={example.altText?.trim() || example.name || 'Illustrated wedding crest'}
+            aria-label={example.altText?.trim() || example.name || 'Illustrated wedding crest'}
           >
             <HomeGalleryImage
               src={example.imageUrl}
-              alt={example.altText ?? example.name}
+              alt={example.altText?.trim() || example.name || 'Illustrated wedding crest'}
               sizes="(min-width: 1152px) 220px, (min-width: 640px) 23vw, 45vw"
               priority={index === 0}
             />

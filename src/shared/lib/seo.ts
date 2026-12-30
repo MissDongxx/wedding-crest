@@ -1,7 +1,7 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 
 import { envConfigs } from '@/config';
-import { defaultLocale, locales } from '@/config/locale';
+import { defaultLocale } from '@/config/locale';
 import { getAllConfigs } from '@/shared/models/config';
 
 // get metadata for page component
@@ -15,7 +15,7 @@ export function getMetadata(
     imageUrl?: string;
     appName?: string;
     noIndex?: boolean;
-    // Restrict the hreflang set (defaults to every locale). Use this for
+    // Restrict the hreflang set (defaults to active locales for this route). Use this for
     // English-only pages so Google is not pointed at URLs that redirect.
     alternateLocales?: readonly string[];
   } = {}
@@ -179,7 +179,7 @@ async function getCanonicalUrl(
 // relative path (e.g. '/create'). Shared by getMetadata() and by pages that
 // generate their own translated title/description (create / generator /
 // logo / monogram) so every indexable page publishes a self-referencing
-// canonical and a full hreflang set. Without these, Google flags localized
+// canonical and only active hreflang links. Without these, Google flags localized
 // and parameterized variants as "Duplicate without user-selected canonical".
 export async function getAlternates(
   canonicalUrl: string,
@@ -190,7 +190,11 @@ export async function getAlternates(
   const canonical = await getCanonicalUrl(canonicalUrl, locale, appUrl);
 
   const languages: Record<string, string> = {};
-  for (const l of alternateLocales ?? locales) {
+  const active =
+    canonicalUrl === '/create' ? [defaultLocale, 'th'] : [defaultLocale];
+  for (const l of active.filter(
+    (code) => !alternateLocales || alternateLocales.includes(code)
+  )) {
     languages[l] = await getCanonicalUrl(canonicalUrl, l, appUrl);
   }
   languages['x-default'] = await getCanonicalUrl(

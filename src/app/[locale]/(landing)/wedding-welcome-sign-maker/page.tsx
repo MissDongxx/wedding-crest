@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { setRequestLocale } from 'next-intl/server';
 
 import { envConfigs } from '@/config';
+import { PrintGuide } from '@/shared/components/wedding/print-guide';
 import { WelcomeSignMaker } from '@/shared/components/wedding/welcome-sign-maker';
+import { welcomePrintGuide } from '@/shared/content/stationery-guides';
 import { getAlternates } from '@/shared/lib/seo';
 import { signShareImage } from '@/shared/wedding/welcome-sign-images';
 
@@ -61,6 +63,7 @@ export default async function WelcomeSignPage({
           </Link>
         </p>
       )}
+      {locale === 'en' && <PrintGuide {...welcomePrintGuide} />}
     </>
   );
 }

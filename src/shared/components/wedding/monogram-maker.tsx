@@ -488,7 +488,7 @@ export function MonogramMaker({
                 ) : (
                   <Artwork
                     svg={renderMonogramElementSvg(kind, value)}
-                    label=""
+                    label={labels[value]}
                     className={`absolute inset-0 size-full object-contain ${kind === 'embellishment' && value !== 'rules' ? 'scale-[1.75]' : ''}`}
                   />
                 )}
@@ -612,7 +612,7 @@ export function MonogramMaker({
                       className={presetCss.art}
                       style={{ backgroundColor: paper }}
                     >
-                      <Artwork svg={svg} label="" className="object-contain" />
+                      <Artwork svg={svg} label={copy.styles[key] + ' monogram preview'} className="object-contain" />
                     </span>
                     <span className={presetCss.label}>{copy.styles[key]}</span>
                   </span>
@@ -738,7 +738,7 @@ export function MonogramMaker({
                         style={{ backgroundColor: palette.paper }}
                       >
                         <Artwork
-                          label=""
+                          label={name + ' lettering sample'}
                           svg={sample}
                           className="absolute inset-0 size-full scale-125 object-contain"
                         />
@@ -783,7 +783,7 @@ export function MonogramMaker({
                         >
                           <Artwork
                             svg={sample}
-                            label=""
+                            label={copy.layouts[name] + ' monogram layout'}
                             className="absolute inset-0 size-full scale-110 object-contain"
                           />
                         </span>

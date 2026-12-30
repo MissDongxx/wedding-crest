@@ -2,6 +2,8 @@ import { Suspense } from 'react';
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 
 import { envConfigs } from '@/config';
+import { PrintGuide } from '@/shared/components/wedding/print-guide';
+import { crestPrintGuide } from '@/shared/content/crest-print-guide';
 import { getAlternates } from '@/shared/lib/seo';
 import { WeddingWizard } from '@/themes/default/blocks/wedding-wizard';
 
@@ -32,8 +34,11 @@ export default async function CreatePage({
   const { locale } = await params;
   setRequestLocale(locale);
   return (
-    <Suspense fallback={<div className="min-h-screen" />}>
-      <WeddingWizard />
-    </Suspense>
+    <>
+      <Suspense fallback={<div className="min-h-screen" />}>
+        <WeddingWizard />
+      </Suspense>
+      {locale === 'en' && <PrintGuide {...crestPrintGuide} />}
+    </>
   );
 }

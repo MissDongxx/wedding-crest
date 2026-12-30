@@ -43,8 +43,7 @@
         "block": "wedding-styles",
         "id": "styles",
         "title": "Find Your Style",
-        "description": "Explore six illustrated wedding crest design styles, each with matching layouts, palettes, and typography. Pick the one that feels like your wedding.",
-        "tip": "Tip: tap any example below to start your crest with that exact style, color, and layout — you can swap your names in next."
+        "description": "Explore six illustrated wedding crest design styles, each with matching layouts, palettes, and typography. Pick the one that feels like your wedding."
       },
       "weddingTools": {
         "block": "wedding-tool-gallery",

@@ -801,9 +801,10 @@ export function WeddingWizard() {
   // This deliberately runs even while ?exampleId= is attached: the style step
   // keeps its thumbnail row visible so an attached example can be swapped for
   // a different one without leaving the wizard.
+  const showStyleExamples = step > 0;
   useEffect(() => {
-    if (step === 0) return;
-    if (startExamplesStyle === style) return;
+    if (!showStyleExamples || startExamplesStyle === style) return;
+    const controller = new AbortController();
     let cancelled = false;
     setStartExamplesLoading(true);
     (async () => {
@@ -814,7 +815,8 @@ export function WeddingWizard() {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             const resp = await fetch(
-              `/api/wedding/examples?style=${encodeURIComponent(style)}`
+              `/api/wedding/examples?style=${encodeURIComponent(style)}`,
+              { signal: controller.signal }
             );
             const json: ApiEnvelope<{ items: StyleExample[] }> =
               await resp.json();
@@ -844,8 +846,9 @@ export function WeddingWizard() {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [step, style, startExamplesStyle]);
+  }, [showStyleExamples, style, startExamplesStyle]);
 
   const canContinue = useCallback(() => {
     if (stepKey === 'names') {
@@ -1550,11 +1553,24 @@ export function WeddingWizard() {
   ]);
 
   const styleConfig = weddingStyles.find((s) => s.id === style);
+  // Localize labels only. Stored choices and generation requests use the original values.
+  const options: Record<string, Record<string, string>> | undefined =
+    t.has('options') ? t.raw('options') : undefined;
+  function option(group: string, key: string, fallback = key) {
+    const labels = options?.[group];
+    return labels && Object.hasOwn(labels, key) ? labels[key] : fallback;
+  }
+  const styleLabel =
+    styleConfig && option('style', styleConfig.id, styleConfig.name);
 
   function lettering(display: WeddingProjectInput['nameDisplay']) {
     return resolveWeddingDisplayTexts({
-      partner1: partner1.trim() || 'Emma',
-      partner2: partner2.trim() || 'James',
+      partner1:
+        partner1.trim() ||
+        (t.has('sample_first') ? t('sample_first') : 'Emma'),
+      partner2:
+        partner2.trim() ||
+        (t.has('sample_second') ? t('sample_second') : 'James'),
       initials: [],
       weddingDate,
       nameDisplay: display,
@@ -1831,10 +1847,10 @@ export function WeddingWizard() {
                             style={{ background: styleOption.previewColor }}
                           />
                           <p className="text-sm font-medium">
-                            {styleOption.name}
+                            {option('style', styleOption.id, styleOption.name)}
                           </p>
                           <p className="text-muted-foreground text-xs">
-                            {styleOption.tagline}
+                            {option('tagline', styleOption.id, styleOption.tagline)}
                           </p>
                         </button>
                       ))}
@@ -2045,7 +2061,7 @@ export function WeddingWizard() {
                           ))}
                         </div>
                         <p className="text-sm font-medium">
-                          {paletteOption.name}
+                          {option('palette', paletteOption.id, paletteOption.name)}
                         </p>
                       </button>
                     ))}
@@ -2151,7 +2167,7 @@ export function WeddingWizard() {
                             : 'hover:border-primary/40'
                         )}
                       >
-                        {flower}
+                        {option('flower', flower)}
                       </button>
                     ))}
                   </div>
@@ -2258,7 +2274,7 @@ export function WeddingWizard() {
                             : 'hover:border-primary/40'
                         )}
                       >
-                        {element}
+                        {option('element', element)}
                       </button>
                     ))}
                     {personalElements
@@ -2416,7 +2432,7 @@ export function WeddingWizard() {
                       <dt className="text-muted-foreground">
                         {t('choose_style')}
                       </dt>
-                      <dd>{styleConfig?.name}</dd>
+                      <dd>{styleLabel}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
                       <dt className="text-muted-foreground">
@@ -2459,7 +2475,9 @@ export function WeddingWizard() {
                       <dd>
                         {matchExample.flowers
                           ? t('same_as_example')
-                          : flowers.join(', ') || '—'}
+                          : flowers
+                              .map((value) => option('flower', value))
+                              .join(', ') || '—'}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-4">
@@ -2469,7 +2487,9 @@ export function WeddingWizard() {
                       <dd>
                         {matchExample.elements
                           ? t('same_as_example')
-                          : personalElements.join(', ') || '—'}
+                          : personalElements
+                              .map((value) => option('element', value))
+                              .join(', ') || '—'}
                       </dd>
                     </div>
                   </dl>
@@ -2588,7 +2608,7 @@ export function WeddingWizard() {
                         ? t('start_from_example_loading')
                         : t('preview_no_photo')}
                   </p>
-                  <p className="text-sm font-medium">{styleConfig?.name}</p>
+                  <p className="text-sm font-medium">{styleLabel}</p>
                   {partner1.trim() && partner2.trim() && (
                     <p className="font-serif text-lg leading-tight lg:text-2xl">
                       {selectedText.headline}

@@ -171,7 +171,7 @@ function FontSample({ face }: { face: MonogramFont }) {
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={monogramImageUrl(svg)}
-      alt=""
+      alt={'A and L in ' + monogramFonts.find(([key]) => key === face)?.[1] + ' lettering'}
       width={340}
       height={216}
       loading="lazy"

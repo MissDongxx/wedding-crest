@@ -78,15 +78,16 @@ function centeredText(
  */
 export function renderPrintableStationery(
   scene: 'invitation' | 'welcome' | 'thanks',
-  crest: HTMLCanvasElement,
-  details: ImagePackDetails
+  crest: HTMLCanvasElement | HTMLImageElement,
+  details: ImagePackDetails,
+  preview = false
 ) {
   const sizes = {
     invitation: [1500, 2100], // 5 × 7 inches
     welcome: [1800, 2400], // 6 × 8 inches; larger prints need source review
     thanks: [2100, 1500], // 7 × 5 inches
   } as const;
-  const [width, height] = sizes[scene];
+  const [width, height] = sizes[scene].map((px) => (preview ? px * 0.4 : px));
   const { element, context: c } = canvas(width, height);
   const scale = width / 1000;
   const pageHeight = height / scale;
@@ -108,7 +109,9 @@ export function renderPrintableStationery(
     c.moveTo(460, 485);
     c.lineTo(540, 485);
     c.stroke();
-    centeredText(c, details.thanksBody, 550, 24, 820);
+    centeredText(c, details.thanksBody, 550, 27, 820);
+    if (details.dateLabel)
+      centeredText(c, details.dateLabel, 615, 24, 820, 'Arial, sans-serif');
   } else {
     const isWelcome = scene === 'welcome';
     if (isWelcome) centeredText(c, details.welcomeHeading, 140, 48, 820);

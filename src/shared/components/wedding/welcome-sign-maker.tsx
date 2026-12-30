@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { Check, Download } from 'lucide-react';
 
+import { takeCrestDetails } from '@/shared/wedding/crest-editor';
 import {
   drawSign, loadSignResources, sampleDetails, signGroups, signScenes, signSizes, signTemplates,
   type SignDetails, type SignScene, type SignSize, type SignTemplate,
@@ -100,13 +101,15 @@ export function WelcomeSignMaker() {
   const [ready, setReady] = useState(false);
   const [applied, setApplied] = useState<AppliedMonogram>();
   const [monogram, setMonogram] = useState<HTMLImageElement>();
+  const [crestMark, setCrestMark] = useState<string>();
   const [returningToTables, setReturningToTables] = useState(false);
   useEffect(() => {
     const entry = new URLSearchParams(window.location.search);
+    const crest = takeCrestDetails();
     const returning = entry.get('edit') === 'table-number';
     try {
       const incoming = returning && sessionStorage.getItem(welcomeEditorHandoff);
-      const saved = readWelcomeSource(JSON.parse(incoming || sessionStorage.getItem(welcomeDraftKey) || 'null'));
+      const saved = !crest && readWelcomeSource(JSON.parse(incoming || sessionStorage.getItem(welcomeDraftKey) || 'null'));
       if (returning) sessionStorage.removeItem(welcomeEditorHandoff);
       if (saved) {
         const design = signTemplates.find(({id}) => id === saved.match.templateId);
@@ -124,15 +127,19 @@ export function WelcomeSignMaker() {
       setSceneId(linked.sceneId);
       setSelections((current) => ({...current, [linked.sceneId]: linked.id}));
     }
-    setApplied(readAppliedMonogram('welcome-sign'));
+    if (crest) {
+      setDetails({ first: crest.first, second: crest.second, date: crest.date });
+      setCrestMark(crest.mark);
+    } else setApplied(readAppliedMonogram('welcome-sign'));
     setReturningToTables(returning);
     setReady(true);
   }, []);
   useEffect(() => {
-    if (!applied) return;
+    const src = crestMark || applied?.png;
+    if (!src) return;
     let active = true;
     const mark = new Image();
-    mark.src = applied.png;
+    mark.src = src;
     void mark.decode().then(() => {
       if (active) setMonogram(mark);
     }).catch(() => {
@@ -141,7 +148,7 @@ export function WelcomeSignMaker() {
       setStatus('The monogram didn’t load. Reapply it or remove it to continue.');
     });
     return () => { active = false; };
-  }, [applied]);
+  }, [applied, crestMark]);
 
   function removeMonogram() {
     try { removeAppliedMonogram('welcome-sign'); } catch {}
@@ -152,18 +159,18 @@ export function WelcomeSignMaker() {
   }
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || crestMark) return;
     const source: WelcomeTableSource = {match: {templateId: template.id, appearance}, details, size};
     try { sessionStorage.setItem(welcomeDraftKey, JSON.stringify(source)); } catch {}
-  }, [ready, template.id, appearance, details, size]);
+  }, [ready, template.id, appearance, details, size, crestMark]);
   const [width, height] = signSizes[size];
   const shown = signScenes.filter((item) => group === 'All' || item.group === group);
-  const preview = {
+  const preview = crestMark ? { ...details, hasCrest: true } : {
     first: details.first.trim() || sampleDetails.first,
     second: details.second.trim() || sampleDetails.second,
     date: details.date || sampleDetails.date,
   };
-  const valid = details.first.trim() && details.second.trim() && details.date;
+  const valid = details.first.trim() && details.second.trim() && (crestMark || details.date);
   const change = (key: keyof SignDetails, value: string) => {
     setDetails((current) => ({...current, [key]: value}));
     setStatus('');
@@ -205,7 +212,7 @@ export function WelcomeSignMaker() {
 
   async function download(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!valid || lock.current || (applied && !monogram)) return;
+    if (!valid || lock.current || ((applied || crestMark) && !monogram)) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const format = submitter?.value === 'png' ? 'png' : 'pdf';
     lock.current = true;
@@ -277,7 +284,7 @@ export function WelcomeSignMaker() {
         <h2>Personalize</h2>
         <label>First name<input required value={details.first} placeholder={sampleDetails.first} maxLength={100} onChange={(event) => change('first', event.target.value)} /></label>
         <label>Second name<input required value={details.second} placeholder={sampleDetails.second} maxLength={100} onChange={(event) => change('second', event.target.value)} /></label>
-        <label>Wedding date<input type="date" required min="1900-01-01" max="2199-12-31" value={details.date} onChange={(event) => change('date', event.target.value)} /></label>
+        <label>Wedding date<input type="date" required={!crestMark} min="1900-01-01" max="2199-12-31" value={details.date} onChange={(event) => change('date', event.target.value)} /></label>
         <label>Name font
           <select value={appearance.nameFont} onChange={(event) => changeAppearance({nameFont: event.target.value as NameFont})}>
             {nameFontOptions.map(({value, label}) => <option value={value} key={value}>{label}</option>)}
@@ -312,8 +319,8 @@ export function WelcomeSignMaker() {
           </div>
         )}
         <div className={styles.downloads}>
-          <button type="submit" value="pdf" disabled={!!busy || !!(applied && !monogram)}><Download size={16} aria-hidden="true" /> Download PDF</button>
-          <button type="submit" value="png" disabled={!!busy || !!(applied && !monogram)}><Download size={16} aria-hidden="true" /> Download PNG</button>
+          <button type="submit" value="pdf" disabled={!!busy || !!((applied || crestMark) && !monogram)}><Download size={16} aria-hidden="true" /> Download PDF</button>
+          <button type="submit" value="png" disabled={!!busy || !!((applied || crestMark) && !monogram)}><Download size={16} aria-hidden="true" /> Download PNG</button>
         </div>
           <button type="button" className={styles.matchLink} onClick={openMatchingTables} disabled={!ready || !!busy}>
             {returningToTables ? 'Apply to table numbers' : 'Make matching table numbers'}

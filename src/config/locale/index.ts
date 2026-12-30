@@ -19,6 +19,9 @@ export const localePrefix = 'as-needed';
 
 export const localeDetection = false;
 
+// The retained /th/create URL does not imply a complete translated site.
+export const languageSwitching = false;
+
 export const localeMessagesRootPath = '@/config/locale/messages';
 
 export const localeMessagesPaths = [

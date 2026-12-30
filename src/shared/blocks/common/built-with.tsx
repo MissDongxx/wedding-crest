@@ -1,4 +1,4 @@
-import { Link } from '@/core/i18n/navigation';
+import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 
 export function BuiltWith() {

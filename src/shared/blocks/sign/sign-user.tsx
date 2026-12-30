@@ -6,7 +6,7 @@ import { Coins, LayoutDashboard, Loader2, LogOut, User } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { authClient, useSession } from '@/core/auth/client';
-import { Link } from '@/core/i18n/navigation';
+import Link from 'next/link';
 import {
   Avatar,
   AvatarFallback,

@@ -46,7 +46,7 @@ export function Faq({
                     <AccordionTrigger className="cursor-pointer text-base hover:no-underline">
                       {item.question || item.title || ''}
                     </AccordionTrigger>
-                    <AccordionContent>
+                    <AccordionContent forceMount className="[[data-state=closed]>&]:hidden">
                       <p className="text-base">
                         {item.answer || item.description || ''}
                       </p>

@@ -41,10 +41,13 @@ export const weddingCheckoutStorage = {
 
 async function withBrowserLock<T>(
   key: string,
-  task: () => Promise<T> | T
+  task: () => Promise<T> | T,
+  signal?: AbortSignal
 ): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(key, task);
+    return signal
+      ? navigator.locks.request(key, { signal }, task)
+      : navigator.locks.request(key, task);
   }
   return task();
 }
@@ -52,16 +55,33 @@ async function withBrowserLock<T>(
 /** Bootstrap and submit share one request; Web Locks also serialize browser tabs. */
 export function fetchWeddingAccess(): Promise<WeddingClientAccess> {
   if (pendingAccess) return pendingAccess;
-  pendingAccess = withBrowserLock('wedding-guest-bootstrap', async () => {
-    const response = await fetch('/api/wedding/access', { cache: 'no-store' });
-    const body = await response.json();
-    if (!response.ok || body.code !== 0 || !body.data) {
-      throw new Error(body.message || 'Could not confirm purchase access.');
-    }
-    return body.data as WeddingClientAccess;
-  }).finally(() => {
-    pendingAccess = undefined;
-  });
+  // Include waiting for another tab and reading the response in the budget.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  pendingAccess = withBrowserLock(
+    'wedding-guest-bootstrap',
+    async () => {
+      const response = await fetch('/api/wedding/access', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      const body = await response.json();
+      if (!response.ok || body.code !== 0 || !body.data) {
+        throw new Error(body.message || 'Could not confirm purchase access.');
+      }
+      return body.data as WeddingClientAccess;
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (controller.signal.aborted)
+        throw new Error('Could not confirm purchase access. Please retry.');
+      throw error;
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      pendingAccess = undefined;
+    });
   return pendingAccess;
 }
 
