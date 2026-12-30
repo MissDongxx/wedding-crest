@@ -12,6 +12,18 @@ import {
   AITaskStatus,
 } from './types';
 
+function runwareFailure(status: number, error: any) {
+  // Do not echo the response body: it may contain the request or credentials.
+  return Object.assign(
+    new Error(
+      status >= 400
+        ? 'request failed with status: ' + status
+        : 'Runware image task failed'
+    ),
+    { status, code: error?.code ?? error?.errorCode ?? error?.status }
+  );
+}
+
 /**
  * Runware configs
  * @docs https://runware.ai/docs/platform/introduction
@@ -115,16 +127,22 @@ export class RunwareProvider implements AIProvider {
       body: JSON.stringify(payload),
     });
 
-    if (!resp.ok) {
-      const errBody = await resp.text().catch(() => '');
-      throw new Error(
-        `request failed with status: ${resp.status} body: ${errBody.slice(0, 400)}`
-      );
-    }
-
-    const data = await resp.json();
+    const data = await resp.json().catch(() => null);
     const first = Array.isArray(data) ? data[0] : data;
     const taskInfo = first?.data?.[0] ?? first?.data ?? first;
+
+    const error = first?.errors?.[0] ?? taskInfo?.error;
+    if (
+      !resp.ok ||
+      error ||
+      ['error', 'failed', 'canceled', 'cancelled'].includes(taskInfo?.status)
+    ) {
+      throw runwareFailure(resp.status, error ?? taskInfo);
+    }
+    if (!data)
+      throw Object.assign(new Error('Empty Runware response'), {
+        code: 'invalidResponse',
+      });
 
     // The provider may already answer synchronously with the image.
     const earlyImage = taskInfo?.imageURL || taskInfo?.imageURLSmall;
@@ -170,22 +188,31 @@ export class RunwareProvider implements AIProvider {
     });
 
     if (!resp.ok) {
-      throw new Error(`request failed with status: ${resp.status}`);
+      const body = await resp.json().catch(() => null);
+      const first = Array.isArray(body) ? body[0] : body;
+      throw runwareFailure(
+        resp.status,
+        first?.errors?.[0] ?? first?.error ?? first
+      );
     }
 
     const data = await resp.json();
     const payload = Array.isArray(data) ? data[0] : data;
-    const task = payload?.data?.[0] ?? payload;
+    const task = payload?.data?.[0] ?? payload?.data ?? payload;
     const error = payload?.errors?.[0] ?? task?.error;
 
-    if (error) {
+    if (
+      error ||
+      ['error', 'failed', 'canceled', 'cancelled'].includes(task?.status)
+    ) {
       return {
         taskId,
         taskStatus: AITaskStatus.FAILED,
         taskInfo: {
           status: 'error',
-          errorCode: error.code ?? 'error',
-          errorMessage: error.message ?? 'runware task failed',
+          errorCode: error?.code ?? task?.errorCode ?? task?.status ?? 'error',
+          errorMessage:
+            error?.message ?? task?.errorMessage ?? 'runware task failed',
         },
         taskResult: data,
       };
@@ -195,8 +222,7 @@ export class RunwareProvider implements AIProvider {
     if (status !== 'success' && !task?.imageURL) {
       return {
         taskId,
-        taskStatus:
-          status === 'error' ? AITaskStatus.FAILED : AITaskStatus.PROCESSING,
+        taskStatus: AITaskStatus.PROCESSING,
         taskInfo: {
           status,
         },

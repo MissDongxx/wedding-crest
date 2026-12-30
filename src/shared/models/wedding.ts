@@ -872,6 +872,21 @@ export async function createWeddingGeneration(
   return row;
 }
 
+// Only the poll that wins this transition should notify support.
+export async function markWeddingGenerationFailed(id: string, expectedStatus: string) {
+  const [changed] = await db()
+    .update(weddingGeneration)
+    .set({ status: 'failed', cost: 0 })
+    .where(
+      and(
+        eq(weddingGeneration.id, id),
+        eq(weddingGeneration.status, expectedStatus)
+      )
+    )
+    .returning({ id: weddingGeneration.id });
+  return Boolean(changed);
+}
+
 export async function updateWeddingGeneration(
   id: string,
   update: Partial<typeof weddingGeneration.$inferInsert>

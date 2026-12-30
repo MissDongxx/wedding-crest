@@ -20,6 +20,7 @@ import {
   getWeddingActor,
   getWeddingProjectOwner,
 } from '@/shared/models/wedding-actor';
+import { notifyWeddingGenerationFailure } from '@/shared/services/wedding-monitor';
 import { getAIService } from '@/shared/services/ai';
 import {
   WEDDING_MAX_CANDIDATES,
@@ -164,6 +165,11 @@ export async function POST(
   let projectId: string | undefined;
   let projectMarkedGenerating = false;
   let reservationIds: string[] = [];
+  let alertStage:
+    | Parameters<typeof notifyWeddingGenerationFailure>[0]['stage']
+    | undefined;
+  let alertProvider: string | undefined;
+  let generationId: string | undefined;
   let providerAttempted = false;
   const submittedCandidateIds: string[] = [];
   try {
@@ -221,6 +227,7 @@ export async function POST(
 
     // Bypass the 1-minute in-memory cache so a freshly-saved admin key
     // is picked up immediately on the next Generate click.
+    alertStage = '配置';
     const { invalidateConfigsCache } = await import('@/shared/models/config');
     invalidateConfigsCache();
     const aiService = await getAIService();
@@ -229,6 +236,9 @@ export async function POST(
       : aiService.getDefaultProvider();
     if (!provider) {
       const configured = aiService.getProviderNames();
+      if (!configured.length) notifyWeddingGenerationFailure({
+        stage: '配置', paid:true, projectId:id, error:{code:'providerNotConfigured'}
+      });
       return respErr(
         configured.length === 0
           ? 'no AI image provider configured yet. Ask the studio admin to set a Runware API key in admin → settings.'
@@ -236,6 +246,8 @@ export async function POST(
       );
     }
 
+    alertProvider=provider.name;
+    alertStage='准备';
     const model = pickModel(
       provider.name,
       body.model,
@@ -348,7 +360,9 @@ export async function POST(
     // now allows raster formats only. Reject those records before submitting
     // (and before changing project state) instead of surfacing Runware's opaque
     // "User generation failed" response.
+    alertStage=undefined;
     assertRasterReferenceImages(allReferenceImages);
+    alertStage='准备';
     const multimodalModel =
       process.env.WEDDING_AI_MULTIMODAL_MODEL || 'google:nano-banana@2-lite';
     effectiveModel = body.model
@@ -439,6 +453,8 @@ export async function POST(
         cost: -1,
       });
       providerAttempted = true;
+      generationId=reservationIds[candidateIndex];
+      alertStage='提交';
       const result = await provider.generate({
         params: {
           mediaType: AIMediaType.IMAGE,
@@ -448,11 +464,24 @@ export async function POST(
           options: baseOptions,
         },
       });
+      if (
+        result?.taskStatus === AITaskStatus.FAILED ||
+        result?.taskStatus === AITaskStatus.CANCELED
+      ) {
+        throw Object.assign(
+          new Error('Image provider returned a failed task'),
+          {
+            code: result.taskInfo?.errorCode || result.taskStatus,
+            errorMessage: result.taskInfo?.errorMessage,
+          }
+        );
+      }
       if (!result?.taskId)
         throw new Error(
           `AI provider did not return a task id for candidate ${candidateIndex + 1}`
         );
 
+      alertStage='保存回执';
       // Persist the provider receipt before optional ai_task bookkeeping.
       // A bookkeeping failure must not erase an already submitted task.
       await updateWeddingGeneration(reservationIds[candidateIndex], {
@@ -515,15 +544,6 @@ export async function POST(
       productForUnlock: WEDDING_PACK_PRODUCT_ID,
     });
   } catch (error) {
-    // Surface the model id in the error so an unsupported/invalid Runware
-    // AIR id is immediately recognizable in dev tools and the wizard toast
-    // (e.g. "request failed with status: 400 ... model: google:nano-banana@2-lite").
-    // `effectiveModel` is pre-declared at the top of POST with a safe
-    // default so this catch can read it even when an earlier step threw.
-    // Log the full error too so an upstream 5xx (e.g. a Runware-side
-    // size-limit error returning an HTML body) shows up in the server
-    // log instead of being silently masked by respErr.
-    console.error('[wedding] generate failed', error);
     if (projectId && projectMarkedGenerating) {
       try {
         await settleFailedWeddingReservation(reservationIds, providerAttempted);
@@ -559,6 +579,17 @@ export async function POST(
           productForUnlock: WEDDING_PACK_PRODUCT_ID,
         });
       }
+    }
+    if (alertStage && projectId) {
+      await notifyWeddingGenerationFailure({
+        stage: alertStage,
+        paid: true, // Passed the purchase and entitlement gate above.
+        projectId,
+        generationId,
+        provider: alertProvider,
+        model: alertStage === '配置' ? undefined : effectiveModel,
+        error,
+      });
     }
     const modelLabel = ` model: ${effectiveModel}`;
     const base =

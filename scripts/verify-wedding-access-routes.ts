@@ -129,7 +129,7 @@ async function main() {
     today = 0;
   const generate = routePrefix(
     'src/app/api/projects/[id]/generate/route.ts',
-    '    // Read freshly-saved Admin settings for this submission.',
+    '    // Bypass the 1-minute in-memory cache so a freshly-saved admin key',
     {
       getWeddingActor: async () => ({ user: { id: 'user' }, ownerId: 'user' }),
       getWeddingProjectOwner: () => 'user',

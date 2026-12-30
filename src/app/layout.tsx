@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import { getLocale, setRequestLocale } from 'next-intl/server';
 import NextTopLoader from 'nextjs-toploader';
 
+import { pageErrorCollector } from '@/shared/wedding/page-error-collector';
 import { envConfigs } from '@/config';
 import { UtmCapture } from '@/shared/blocks/common/utm-capture';
 import { Configs, getAllConfigs } from '@/shared/models/config';
@@ -120,6 +121,9 @@ export default async function RootLayout({
   return (
     <html lang={locale} suppressHydrationWarning>
       <head>
+        {(isProduction || process.env.WEDDING_PAGE_ERRORS_PREVIEW === '1') && (
+          <script dangerouslySetInnerHTML={{ __html: pageErrorCollector }} />
+        )}
         {/* Polyfill for esbuild's __name helper used in inline scripts */}
         <script
           dangerouslySetInnerHTML={{

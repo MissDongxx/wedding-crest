@@ -5,6 +5,7 @@ import {
   getWeddingGenerationAllowance,
   getWeddingProject,
   hasPaidWeddingOrder,
+  markWeddingGenerationFailed,
   saveWeddingAssets,
   updateWeddingGeneration,
   updateWeddingProject,
@@ -18,6 +19,10 @@ import {
 import { getWeddingReceiptState } from '@/shared/models/wedding-checkout';
 import { getAIService } from '@/shared/services/ai';
 import { getStorageService } from '@/shared/services/storage';
+import {
+  notifyWeddingGenerationFailure,
+  notifyWeddingGenerationSuccess,
+} from '@/shared/services/wedding-monitor';
 
 function extractImageUrl(result: any) {
   return (
@@ -89,7 +94,21 @@ export async function GET(
               mediaType: 'image',
               model: generation.model,
             });
-          } catch {
+          } catch (error) {
+            // Authentication failures block polling but the paid task may still succeed.
+            if (
+              [401, 403].includes((error as { status?: number })?.status ?? 0)
+            ) {
+              notifyWeddingGenerationFailure({
+                stage: '查询结果',
+                projectId: id,
+                generationId: generation.id,
+                provider: generation.provider,
+                model: generation.model,
+                paid,
+                error,
+              });
+            }
             // Transient provider error: keep polling on the next request.
             return;
           }
@@ -98,10 +117,27 @@ export async function GET(
             providerResult?.taskStatus === 'failed' ||
             providerResult?.taskStatus === 'canceled'
           ) {
-            await updateWeddingGeneration(generation.id, {
-              status: 'failed',
-              cost: 0,
-            });
+            if (
+              await markWeddingGenerationFailed(
+                generation.id,
+                generation.status
+              )
+            ) {
+              await notifyWeddingGenerationFailure({
+                stage: '查询结果',
+                paid,
+                projectId: id,
+                generationId: generation.id,
+                provider: generation.provider,
+                model: generation.model,
+                error: {
+                  code:
+                    providerResult.taskInfo?.errorCode ||
+                    providerResult.taskStatus,
+                  errorMessage: providerResult.taskInfo?.errorMessage,
+                },
+              });
+            }
             return;
           }
         }
@@ -126,6 +162,12 @@ export async function GET(
           sourceImageUrl: storedImageUrl,
           finalImageUrl: storedImageUrl,
           qaScore: null,
+        });
+        notifyWeddingGenerationSuccess({
+          projectId: id,
+          generationId: generation.id,
+          provider: generation.provider,
+          model: generation.model,
         });
         assets.push({
           id: `${generation.id}-source`,

@@ -18,6 +18,12 @@ binding = "HYPERDRIVE"
 id = ""
 localConnectionString = ""
 
+# Private RPC only; Feishu credentials stay on Monitor.
+[[services]]
+binding = "WEDDING_MONITOR"
+service = "monitor-staging"
+entrypoint = "WeddingMonitor"
+
 [observability]
 enabled = true
 

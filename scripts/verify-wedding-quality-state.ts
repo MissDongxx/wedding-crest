@@ -12,6 +12,8 @@ async function main() {
   const writes: Record<string, unknown>[] = [];
   const reviews: unknown[] = [];
   const assets: unknown[] = [];
+  const alerts: any[] = [];
+  let transient = true;
   const generations = [
     {
       id: 'new',
@@ -78,6 +80,13 @@ async function main() {
       hasPaidWeddingOrder: async () => true,
       saveWeddingAssets: async (_id: string, saved: unknown[]) =>
         assets.push(...saved),
+      markWeddingGenerationFailed: async (id: string, expected: string) => {
+        const row = generations.find((g) => g.id === id);
+        if (!row || expected === 'failed' || row.status !== expected)
+          return false;
+        row.status = 'failed';
+        return true;
+      },
       updateWeddingGeneration: async (
         id: string,
         update: Record<string, unknown>
@@ -93,7 +102,23 @@ async function main() {
       },
     },
     '@/shared/services/ai': {
-      getAIService: async () => ({ getProvider: () => ({ name: 'fixture' }) }),
+      getAIService: async () => ({
+        getProvider: () => ({
+          name: 'fixture',
+          query: async () => {
+            if (transient) throw new Error('Network timeout');
+            return {
+              taskStatus: 'failed',
+              taskInfo: { errorCode: 'moderation_blocked' },
+            };
+          },
+        }),
+      }),
+    },
+    '@/shared/services/wedding-monitor': {
+      notifyWeddingGenerationSuccess: () => {},
+      notifyWeddingGenerationFailure: async (failure: unknown) =>
+        alerts.push(failure),
     },
     '@/shared/services/storage': {
       getStorageService: async () => {
@@ -186,6 +211,27 @@ async function main() {
     assert.equal(writes.length, 1);
     assert.equal(assets.length, 1);
     assert.equal(reviews.length, 0);
+    assert.equal(alerts.length, 0);
+    Object.assign(generations[0], {
+      status: 'generating',
+      sourceImageUrl: null,
+      providerTaskId: 'receipt',
+    });
+    const poll = () =>
+      get(new Request('http://localhost/api/jobs/project'), {
+        params: Promise.resolve({ id: 'project' }),
+      });
+    await poll();
+    assert.equal(alerts.length, 0);
+    transient = false;
+    await Promise.all([poll(), poll()]);
+    await poll();
+    assert.equal(generations[0].status, 'failed');
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].error.code, 'moderation_blocked');
+    console.log(
+      'PASS: transient errors retry; concurrent and repeated failure polls notify once'
+    );
     console.log(
       'PASS: repeated completed-job polling performs no extra completion, review, or asset writes.'
     );
